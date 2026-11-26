@@ -65,12 +65,31 @@ mac() {
 # A response of GitLab has the header x-gitlab-meta. A refusal of the sbx proxy is a 403 without it.
 # reached <what> <status pattern> <curl arguments...>: the request gets to GitLab and returns a status that the
 # extended regular expression matches
+# gitlab.com limits the requests with no valid token for each address (429, a window of one hour). On a 429 the
+# request waits retry-after (at most 60 s) and goes again once. A second 429 stops the run with exit 3, so a rate
+# limit never reads as a broken rule.
 reached() {
-  local what=$1 status=$2
+  local what=$1 status=$2 rc=0
   shift 2
-  # The status goes to the log: a 429 means the rate limit of gitlab.com for requests with no valid token.
-  check "$what" "curl -sS -m 20 -D /tmp/h -o /dev/null -w '%{http_code}\n' $* >/tmp/s; echo \"status \$(cat /tmp/s)\" \
-    && grep -qi '^x-gitlab-meta:' /tmp/h && grep -qxE '$status' /tmp/s"
+  sbx exec "$current" sh -c "get() { curl -sS -m 20 -D /tmp/h -o /dev/null -w '%{http_code}\n' $* >/tmp/s; }
+    get; c=\$?
+    if grep -qx 429 /tmp/s; then
+      w=\$(sed -n 's/^retry-after: *\([0-9]*\).*/\1/Ip' /tmp/h)
+      [ \"\${w:-60}\" -le 60 ] || w=60
+      sleep \"\${w:-60}\"
+      get; c=\$?
+    fi
+    echo \"status \$(cat /tmp/s)\"
+    grep -qx 429 /tmp/s && exit 3
+    [ \"\$c\" -eq 0 ] && grep -qi '^x-gitlab-meta:' /tmp/h && grep -qxE '$status' /tmp/s" >>"$log" 2>&1 || rc=$?
+  case $rc in
+    0) pass "$what" ;;
+    3)
+      echo "gitlab.com rate limit: wait an hour and run again"
+      exit 3
+      ;;
+    *) fail "$what" ;;
+  esac
 }
 
 # blocked <what> <curl arguments...>: the proxy refuses the request with 403 and its own text, and GitLab never sees
@@ -80,7 +99,7 @@ blocked() {
   shift
   check "$what" "curl -sS -m 20 -H 'PRIVATE-TOKEN: x' -D /tmp/h -o /tmp/b -w '%{http_code}' $* >/tmp/s \
     ; ! grep -qi '^x-gitlab-meta:' /tmp/h && [ \"\$(cat /tmp/s)\" = 403 ] \
-      && grep -q '^Blocked by local rule for gitlab\.com:' /tmp/b"
+      && grep -q '^Blocked by local rule for gitlab\.com\.\{0,1\}:' /tmp/b"
 }
 
 # create <sandbox> <sbx env create arguments...>
@@ -94,8 +113,8 @@ create() {
   fi
 }
 
-# The check asks for closed paths of gitlab.com and for its plain HTTP, so the host is in the blocked list. A DNS lookup of gitlab.com is
-# there too, with the search domain of the sandbox. The apt hosts are the base image's.
+# The check asks for closed paths of gitlab.com and for its plain HTTP, so the host is in the blocked list. A DNS
+# lookup of gitlab.com is there too, with the search domain of the sandbox. The apt hosts are the base image's.
 no_other_blocked_host() {
   local policy hosts
   policy=$(sbx policy log "$name" --json --limit 0)
@@ -111,7 +130,8 @@ no_other_blocked_host() {
     return 1
   }
   hosts=$(jq -r --arg started "$started" '.blocked[]? | select(.last_seen >= $started) | .host' <<<"$policy" |
-    sort -u | grep -vxE '(deb\.debian\.org|dhi\.io):80|gitlab\.com(:443|:80)?|gitlab\.com\.[a-z0-9.-]+\.internal' || true)
+    sort -u |
+    grep -vxE '(deb\.debian\.org|dhi\.io):80|gitlab\.com\.?(:443|:80)?|gitlab\.com\.[a-z0-9.-]+\.internal' || true)
   [ -z "$hosts" ] || {
     echo "blocked:"
     echo "$hosts"
@@ -190,10 +210,28 @@ assertions() {
   blocked "a new token of the user is closed$s" -X POST "$api/user/personal_access_tokens"
   # A rotation revokes the token and sends the new value back in the response body, into the VM.
   blocked "a rotation of the token is closed$s" -X POST "$api/personal_access_tokens/self/rotate"
-  blocked "a rotation of the token with a .json suffix is closed$s" -X POST "$api/personal_access_tokens/self/rotate.json"
+  blocked "a rotation of the token with a .json suffix is closed$s" \
+    -X POST "$api/personal_access_tokens/self/rotate.json"
   blocked "the revocation of the token is closed$s" -X DELETE "$api/personal_access_tokens/self"
-  reached "a read of the token is open, for glab auth status$s" 401 -H "'PRIVATE-TOKEN: x'" "$api/personal_access_tokens/self"
+  reached "a read of the token is open, for glab auth status$s" 401 \
+    -H "'PRIVATE-TOKEN: x'" "$api/personal_access_tokens/self"
   blocked "a new group is closed$s" -X POST "$api/groups"
+  # More ways to mint a credential: a pipeline trigger token (it runs pipelines with the CI variables), a token or an
+  # impersonation of another user (admin), a runner token.
+  blocked "a new pipeline trigger token is closed$s" -X POST "$api/projects/$p/triggers"
+  blocked "a token for another user is closed$s" -X POST "$api/users/1/personal_access_tokens"
+  blocked "a new user is closed$s" -X POST "$api/users.json"
+  blocked "a new runner is closed$s" -X POST "$api/runners"
+  blocked "the token of a runner is closed for a reset$s" -X POST "$api/runners/1/reset_authentication_token"
+  # Other path forms: an escaped letter, an empty or a dot segment, a path parameter, a host with a trailing dot.
+  blocked "the hooks of the project with an escaped letter are closed$s" -X POST "$api/projects/$p/hook%73"
+  blocked "the hooks of the project after an empty segment are closed$s" \
+    --path-as-is -X POST "$api/projects/$p//hooks"
+  blocked "the hooks of the project after a dot segment are closed$s" --path-as-is -X POST "$api/projects/$p/./hooks"
+  # The proxy lets a path parameter through, but GitLab does not route it: the same 404 as a path with no route.
+  reached "a path parameter is no route of GitLab$s" 404 -H "'PRIVATE-TOKEN: x'" -X POST "'$api/projects/$p/hooks;x'"
+  blocked "the hooks of the project on the host with a trailing dot are closed$s" \
+    -X POST "https://gitlab.com./api/v4/projects/$p/hooks"
   # The token never goes out in clear text: plain HTTP of the host is closed on every path.
   blocked "plain HTTP of the host is closed$s" http://gitlab.com/api/v4/user
   # A write that the deny list does not name gets to GitLab, which refuses the made-up token.
@@ -207,7 +245,8 @@ assertions() {
   # The price of the method-override lock: a POST on a numeric project id one level down is closed. glab uses the
   # project path (group%2Fproject), which stays open.
   blocked "a new issue by the numeric project id is closed$s" -X POST "$api/projects/${pid:-none}/issues"
-  reached "a new issue by the project path gets to GitLab$s" 401 -H "'PRIVATE-TOKEN: x'" -X POST "$api/projects/$p/issues"
+  reached "a new issue by the project path gets to GitLab$s" 401 \
+    -H "'PRIVATE-TOKEN: x'" -X POST "$api/projects/$p/issues"
 }
 
 # refuses <arg> <sbx kit validate arguments...>: validate fails, and for the pattern of that arg.

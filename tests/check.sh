@@ -203,6 +203,18 @@ assertions() {
   blocked "a change of an approval rule is closed$s" -X PUT "$api/projects/$p/approval_rules/1"
   blocked "a change of the approval settings is closed$s" -X POST "$api/projects/$p/approvals"
   blocked "a change of the push rule is closed$s" -X PUT "$api/projects/$p/push_rule"
+  # A person approves and merges outside the VM.
+  blocked "an approval of a merge request is closed$s" -X POST "$api/projects/$p/merge_requests/1/approve"
+  blocked "a withdrawn approval of a merge request is closed$s" -X POST "$api/projects/$p/merge_requests/1/unapprove"
+  blocked "a merge of a merge request is closed$s" -X PUT "$api/projects/$p/merge_requests/1/merge"
+  blocked "a merge of a merge request with a .json suffix is closed$s" \
+    -X PUT "$api/projects/$p/merge_requests/1/merge.json"
+  blocked "a merge of a merge request by the numeric project id is closed$s" \
+    -X PUT "$api/projects/${pid:-none}/merge_requests/1/merge"
+  blocked "a change of the approval rules of a merge request is closed$s" \
+    -X POST "$api/projects/$p/merge_requests/1/approval_rules"
+  blocked "a change of the approvals of a merge request is closed$s" \
+    -X POST "$api/projects/$p/merge_requests/1/approvals"
   blocked "a write below the variables of the project is closed$s" -X PUT "$api/projects/$p/variables/X"
   blocked "a write below the members of the project is closed$s" -X DELETE "$api/projects/$p/members/1"
   blocked "a write below the integrations of the project is closed$s" -X PUT "$api/projects/$p/integrations/slack"
@@ -265,10 +277,6 @@ assertions() {
     -H "'PRIVATE-TOKEN: x'" -X PUT "$api/projects/$p/merge_requests/1/notes/1"
   reached "a reply in a thread of a merge request gets to GitLab$s" 401 \
     -H "'PRIVATE-TOKEN: x'" -X POST "$api/projects/$p/merge_requests/1/discussions/1/notes"
-  reached "an approval of a merge request gets to GitLab$s" 401 \
-    -H "'PRIVATE-TOKEN: x'" -X POST "$api/projects/$p/merge_requests/1/approve"
-  reached "a merge of a merge request gets to GitLab$s" 401 \
-    -H "'PRIVATE-TOKEN: x'" -X PUT "$api/projects/$p/merge_requests/1/merge"
   reached "a new note on an issue gets to GitLab$s" 401 \
     -H "'PRIVATE-TOKEN: x'" -X POST "$api/projects/$p/issues/1/notes"
   # The price of the method-override lock: a POST on a numeric project id one level down is closed. glab uses the

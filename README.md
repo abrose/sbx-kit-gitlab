@@ -180,9 +180,12 @@ of the token is the first lock.
   Maintainer role cannot weaken them from the VM. It does not stop an approve or a merge. See "Before the first task:
   GitLab settings".
 - **A path with a denied name.** A write by path is refused on a project, group, branch or file whose path has a
-  segment named like a denied name: `hooks`, `members`, `fork`, `share`, `services`, `integrations`, `invitations`,
-  `approvals`, `push_rule`, and so on. For the five names above, a read is refused too: for example the file
-  `ci/variables/x.yml` read through the API, or any read of a project named `triggers`. A suffix on the
+  segment named like a denied name. The denied names are `fork`, `members`, `invitations`, `share`, `hooks`,
+  `deploy_keys`, `deploy_tokens`, `access_tokens`, `protected_branches`, `protected_tags`, `remote_mirrors`,
+  `integrations`, `services`, `job_token_scope`, `approval_rules`, `approvals`, `approval_settings` and `push_rule`.
+  A read is refused too for the credential names `variables`, `triggers`, `secure_files`, `cluster_agents` and
+  `pipeline_schedules`: for example the file `ci/variables/x.yml` read through the API, or any read of a project
+  named `triggers`. A suffix on the
   last segment does not help: `hooks.json` and `services.yaml` are refused too. There is no workaround by numeric
   id, because a POST on `/projects/<id>/<name>` is refused (the method-override fix: GitLab takes a POST with
   `X-HTTP-Method-Override` or `_method` as PUT or DELETE, so every entry denies POST).

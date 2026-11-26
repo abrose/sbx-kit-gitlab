@@ -33,7 +33,8 @@ A commit made in the sandbox is unsigned. The kit sets no signing key.
 
 ## Quick start
 
-1. Check that `kit.allowedSources` in the sbx settings allows the kit source.
+1. Use sbx v0.54.0 or newer (the version the tests ran on). Check that `kit.allowedSources` in the sbx settings
+   allows the kit source.
 2. Create a token and store it in gopass (see "The token").
 3. Set the GitLab settings of the project (see "Before the first task: GitLab settings").
 4. Start a separate SSH agent and tell sbx to use it (see "The SSH agent").

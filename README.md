@@ -33,7 +33,7 @@ a placeholder. The SSH key stays in an agent on the Mac.
 | The credential | The kit credential, named by the `service` arg (default `gitlab`), has the placeholder `GITLAB_TOKEN`. The proxy sets the bound token as `Authorization: Bearer` on each request to the host |
 | SSH agent | The agent of the Mac is forwarded into the VM. The key signs on the Mac and never enters the VM |
 | Agent context | A short `# GitLab` section tells the agent how to use the host, that merge request text is untrusted, and that a person approves and merges |
-| Who merges | The agent opens merge requests and answers comments. A person approves and merges outside the VM. The deny list refuses the REST paths that approve and merge; branch protection closes the rest (see "Limits") |
+| Who merges | The agent opens merge requests and answers comments. A person approves and merges outside the VM. The deny list blocks the REST merge and approve paths only; quick actions and GraphQL pass it, and branch protection in GitLab is the lock (see "Limits") |
 
 A commit made in the sandbox is unsigned. The kit sets no signing key.
 
@@ -167,14 +167,14 @@ of the token is the first lock.
   schedules and cluster agents do not work in the sandbox.
 - **A person approves and merges.** A write on `merge_requests/<iid>/approve`, `unapprove`, `merge` and
   `reset_approvals` and on `merge_trains` is refused. So `glab mr approve`, `glab mr merge` and auto-merge (an arg of
-  the merge path) do not work in the sandbox. Create, update, close and notes stay open. No path rule can close these
-  ways to approve or merge:
-  - a quick action (`/merge`, `/approve`) in the body of a note or a merge request description,
-  - GraphQL (see "The role is the only lock"),
-  - a write straight to the target branch: `git push`, or the commits API of the token.
+  the merge path) do not work in the sandbox. Create, update, close and notes stay open.
 
-  Protect the target branch so that only a Maintainer can merge and push to it. Give the token the Developer role.
-  Turn on "Prevent approval by the author" in the project.
+  A note or an MR description can carry the quick actions `/approve`, `/merge` and `/unapprove`, and GraphQL has
+  `mergeRequestAccept`, `mergeRequestSetAutoMerge` and `mergeRequestApprove`. The deny list cannot see a request
+  body, so it does not stop these. A write straight to the target branch (`git push`, or the commits API of the
+  token) needs no merge at all. The lock is GitLab: protect the target branch so the token's role cannot merge into
+  it or push to it (Developer with "Allowed to merge: Maintainers"), require approvals, and turn on "Prevent approval
+  by the author".
 - **A path with a denied name.** A write by path is refused on a project, group, branch or file whose path has a
   segment named like a denied name: `hooks`, `members`, `fork`, `share`, `services`, `integrations`, `invitations`,
   `approvals`, `push_rule`, and so on. For the five names above, a read is refused too: for example the file

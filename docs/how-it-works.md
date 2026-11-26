@@ -23,7 +23,7 @@ flowchart LR
   vm -->|"git over SSH, key signs in the Mac agent"| host
 ```
 
-## Limits that come from the build
+## Limits of the setup
 
 - **arm64 only** (Apple silicon). The image build fails on amd64.
 - **One GitLab host per sandbox.** sbx merges kit entries with the same source into one kit, and the args of the

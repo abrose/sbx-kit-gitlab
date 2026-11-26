@@ -4,7 +4,7 @@ The kit has two test scripts. One needs no token. The other needs a real token a
 
 ## `tests/check.sh` - no token
 
-`tests/check.sh` creates the sandboxes `check-gitlab` and `check-gitlab-badkey` on the base image `sbx-stack-base`,
+`tests/check.sh` creates the sandboxes `check-gitlab` and `check-gitlab-badkey` on the base image [`sbx-stack-base`](https://github.com/abrose/sbx-stack-base),
 asserts the rules, the SSH config and the host keys, and removes both. It reads public projects of gitlab.com only. It
 binds no credential. `tests/sbxenv.yaml` is its project file and holds the three published host keys of gitlab.com.
 
@@ -65,8 +65,8 @@ Before the run:
 
 - The scratch project is on gitlab.com. The test knows no other host.
 - The path is `<group>/<repo>`, with exactly one slash. A project in a subgroup does not work.
-- The SSH agent of the sbx instance holds one key, and that key can push to the scratch project (see "The SSH agent" in
-  the README).
+- The SSH agent of the sbx instance holds one key, and that key can push to the scratch project (see
+  [The SSH agent](../README.md#the-ssh-agent)).
 - The token is in gopass at `sbx/gitlab-token`, or you change the path in `tests/sbxenv-live.yaml`.
 
 ### The four commands

@@ -32,7 +32,8 @@ The real lock is the role of the token user. A Developer cannot change these set
 of a user with the Maintainer or Owner role on the project breaks the lock. Then any process in the VM can change the
 settings and merge. The deny list does not stop an approve or a merge.
 
-The checklist of GitLab settings is in the README, section "Before the first task: GitLab settings".
+The checklist of GitLab settings is in the README, section
+[Before the first task: GitLab settings](../README.md#before-the-first-task-gitlab-settings).
 
 ## Ports
 
@@ -109,7 +110,7 @@ GitLab and the proxy read a path in more than one way. The rules cover each form
 
 With the Developer role, GraphQL cannot mint tokens or read CI variables. With a personal token, code in the VM can do
 both through `/api/graphql`, and the deny list cannot stop it. A pipeline can print a CI variable that is not
-protected into its job log, whatever the deny list does. See the README, section "The token".
+protected into its job log, whatever the deny list does. See the README, section [The token](../README.md#the-token).
 
 ## Known gaps
 

@@ -57,7 +57,7 @@ capabilities:
           user: agent
           description: Sets up glab for the GitLab host, over SSH, with no update check and no telemetry
 
-  # A bare host rule: the schema has no port field, and git over SSH needs the SSH port of the host (F27, F28).
+  # A bare host rule: the schema has no port field, and git over SSH needs the SSH port of the host.
   - type: com.docker.sandbox/network-policy@2
     config:
       runtime:
@@ -120,7 +120,7 @@ capabilities:
               - "/api/v4/{personal_access_tokens,groups,users,runners}/**"
 
   # The VM sees a placeholder in GITLAB_TOKEN. The proxy sets the bound token as a Bearer header on the host, which
-  # the GitLab API reads (F25, F27). The project file binds the credential and names where its value comes from.
+  # the GitLab API reads. The project file binds the credential and names where its value comes from.
   - type: com.docker.sandbox/credential@1
     optional: true
     description: The GitLab API for glab

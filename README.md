@@ -7,19 +7,19 @@ agent on the Mac.
 
 > [!WARNING]
 > The proxy gives **every process in the VM** the full scope of the token on the host, with no header needed. Code in
-> the VM can call the API without `glab`. Use the narrowest token you can (see "The token").
+> the VM can call the API without `glab`. Use the narrowest token you can (see [The token](#the-token)).
 >
 > The text of a merge request, an issue or a comment is **untrusted input**. An agent that reads it can get an
 > instruction from a stranger. Never let such text steer a sandbox that holds a wide token.
 >
-> Give sbx a **separate SSH agent** that holds only the client key (see "The SSH agent"). Never forward your everyday
-> agent. A forwarded agent signs with every key it holds.
+> Give sbx a **separate SSH agent** that holds only the client key (see [The SSH agent](#the-ssh-agent)). Never forward
+> your everyday agent. A forwarded agent signs with every key it holds.
 >
 > The kit does not block approve or merge. The role of the token user is the merge lock: use a token whose user has
-> the **Developer** role (see "Before the first task: GitLab settings").
+> the **Developer** role (see [Before the first task: GitLab settings](#before-the-first-task-gitlab-settings)).
 >
 > A narrow token does not make a narrow sandbox. Any process that can write the repo can run a pipeline. Mark each
-> secret CI variable as **protected**, and protect the default branch (see "Limits").
+> secret CI variable as **protected**, and protect the default branch (see [Limits](#limits)).
 
 ## What you get
 
@@ -35,11 +35,12 @@ A commit made in the sandbox is unsigned. The kit sets no signing key.
 
 1. Use sbx v0.54.0 or newer (the version the tests ran on). Check that `kit.allowedSources` in the sbx settings
    allows the kit source.
-2. Create a token and store it in gopass (see "The token").
-3. Set the GitLab settings of the project (see "Before the first task: GitLab settings").
-4. Start a separate SSH agent and tell sbx to use it (see "The SSH agent").
-5. Get and check the host keys of your GitLab host (see "The host keys").
-6. Write the project file (see "The project file").
+2. Create a token and store it in gopass (see [The token](#the-token)).
+3. Set the GitLab settings of the project (see
+   [Before the first task: GitLab settings](#before-the-first-task-gitlab-settings)).
+4. Start a separate SSH agent and tell sbx to use it (see [The SSH agent](#the-ssh-agent)).
+5. Get and check the host keys of your GitLab host (see [The host keys](#the-host-keys)).
+6. Write the project file (see [The project file](#the-project-file)).
 7. Create the sandbox in your own terminal. sbx asks you to approve the network rules and the binding:
 
    ```bash
@@ -65,8 +66,7 @@ A commit made in the sandbox is unsigned. The kit sets no signing key.
    gopass insert sbx/gitlab-token
    ```
 
-The gopass path `sbx/gitlab-token` is the one that `tests/sbxenv-live.yaml` uses. Change the path in that file if
-yours differs.
+If your gopass path differs, use the same path in the `secrets` entry of the project file.
 
 ## Before the first task: GitLab settings
 
@@ -87,7 +87,8 @@ reasons, see [docs/security.md](docs/security.md). Check these settings for each
 
 `git` over SSH uses the client key. That key has the rights of its whole account: the VM can push, also with force on
 unprotected branches, to every project that the account reaches. For a narrow sandbox, make the client key a
-**deploy key with write access on the one project**. A deploy key does not stop a pipeline run (see "Limits").
+**deploy key with write access on the one project**. A deploy key does not stop a pipeline run (see
+[Limits](#limits)).
 
 Start a **separate** agent. Load only the client key into it. Then point sbx at it.
 
@@ -144,7 +145,7 @@ schemaVersion: "1"
 agent: sbx-kit-claude
 kits:
   - docker.io/docker/sbx-kit-claude:latest
-  - source: git+https://github.com/abrose/sbx-kit-gitlab.git#<sha of the commit>
+  - source: git+https://github.com/abrose/sbx-kit-gitlab.git#ref=<sha of the commit>
     args:
       host: <host>                      # for example gitlab.com
       hostKeys: >-
@@ -166,7 +167,7 @@ secrets:
 - The `bindings` entry approves the credential for the host. Without it the proxy injects nothing.
 - The `secrets` entry tells sbx where the value comes from. `snapshot: true` reads it at create time.
 - `kit.allowedSources` in the sbx settings must allow the kit source.
-- The first `sbx env create` runs in **the terminal of the owner**, because sbx asks to approve the network rules and
+- The first `sbx env create` runs in **your own terminal**, because sbx asks to approve the network rules and
   the binding.
 
 ## Args

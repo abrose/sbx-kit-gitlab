@@ -11,6 +11,11 @@ a placeholder. The SSH key stays in an agent on the Mac.
 > The text of a merge request, an issue or a comment is **untrusted input**. An agent that reads it can get an
 > instruction from a stranger. Never let such text steer a sandbox that holds a wide token.
 >
+> A narrow token does **not** make a narrow sandbox. `git` over SSH uses the client key, and that key has the rights of
+> its whole account: the VM can push, also with force on unprotected branches, to every project that the account
+> reaches. A push of `.gitlab-ci.yml` starts a pipeline that sees the CI variables that are not protected. For a narrow
+> sandbox, make the client key a **deploy key with write access on the one project**.
+>
 > A forwarded SSH agent signs with **every key it holds**. Give sbx a **separate agent** that holds only the client
 > key (see "The SSH agent"). Never forward your everyday agent.
 
@@ -31,9 +36,10 @@ A commit made in the sandbox is unsigned. The kit sets no signing key.
 
 1. Create a **project access token** or a **group access token** with the scope `api` only and the shortest expiry
    that you can live with. Give it the role Developer, not Maintainer or Owner. The token then lives in one project
-   or one group.
+   or one group. On gitlab.com, project and group access tokens need a Premium or Ultimate subscription. Self-managed
+   GitLab has them in every tier.
 2. Fallback: a personal access token with the scope `api` only. It has the power of your whole account on the host.
-   Use it only when a project or group token is not an option.
+   Use it only when a project or group token is not an option, for example on gitlab.com Free.
 3. A fine-grained token is an option only on GitLab 19.2 or newer.
 4. Store the token in gopass. The project file below reads it with a command, so the value never stands in a file:
 
@@ -148,7 +154,7 @@ of the token is the first lock.
   rules use `**` for the project.
 - **A path with a denied name.** A write by path is refused on a project, group, branch or file whose path has a
   segment named like a denied name: `hooks`, `members`, `fork`, `share`, `services`, `integrations`, `invitations`,
-  `variables`, `triggers`, and so on. A suffix does not help: `hooks.json` and `services.yaml` are refused too. There
+  `variables`, `triggers`, and so on. A suffix on the last segment does not help: `hooks.json` and `services.yaml` are refused too. There
   is no workaround by numeric id, because a POST on `/projects/<id>/<name>` is refused (the method-override fix:
   GitLab takes a POST with `X-HTTP-Method-Override` or `_method` as PUT or DELETE, so every entry denies POST).
 - **A project in a subgroup.** A PUT or DELETE on a project in a subgroup, addressed by its path, is not denied. The

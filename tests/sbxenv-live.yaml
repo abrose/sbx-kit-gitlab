@@ -1,6 +1,7 @@
 # The sandbox for tests/live.sh: tests/sbxenv.yaml plus the token binding of the kit credential.
 # Store the token at the gopass path below (sbx/gitlab-token), or change the path. The file never holds a token value.
-# The token is a project or group access token with the scope api only, for a scratch project (see the README).
+# The token is a project, group or (on gitlab.com Free) personal access token with the scope api only, for a scratch
+# project (see the README).
 schemaVersion: "1"
 agent: sbx-kit-claude
 kits:

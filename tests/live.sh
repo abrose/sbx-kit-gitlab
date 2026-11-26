@@ -4,18 +4,23 @@
 #
 #   bash tests/live.sh <sandbox> <group>/<repo>
 #
-# The project is a scratch project of gitlab.com that the token covers (a project access token with the scope api).
-# The test leaves one closed merge request and one closed issue in it. The output has PASS and FAIL lines and counts
-# only: no user name and no URL. The raw output of the last step stays in /tmp/sbx-kit-gitlab-live.out in the sandbox
-# until the end of the run.
+# The project is a scratch project of gitlab.com that the token covers: a project directly in a group or a user
+# namespace (exactly one slash in the path, no subgroup). The test leaves one closed merge request and one closed issue
+# in it. The output has PASS and FAIL lines and counts only: no user name and no URL. A FAIL line adds the exit code and
+# the HTTP status or the error class. The raw output of each step stays in /tmp/sbx-kit-gitlab-live/ in the sandbox
+# after a FAIL (read it there). It is removed after a run with no FAIL.
 set -euo pipefail
 
 [ $# -eq 2 ] || {
-  sed -n '2,9p' "$0"
+  sed -n '2,11p' "$0"
   exit 2
 }
 sandbox=$1
 repo=$2
+[[ $repo =~ ^[^/[:space:]]+/[^/[:space:]]+$ ]] || {
+  echo "the project path must be <group>/<repo>, with exactly one slash" >&2
+  exit 2
+}
 
 # The script below runs in the sandbox. $1 is the project path.
 vm_script=$(
@@ -25,37 +30,73 @@ export GIT_TERMINAL_PROMPT=0 NO_COLOR=1 GLAB_NO_PROMPT=1
 repo=$1
 enc=${repo//\//%2F}
 work=/home/agent/sbx-kit-gitlab-live
-out=/tmp/sbx-kit-gitlab-live.out
+logs=/tmp/sbx-kit-gitlab-live
 note="A note from the sandbox, made by tests/live.sh."
 passed=0
 fails=0
+n=0
+out=$logs/0.out
+branch=
+pushed=
+mr_made=
+issue=
+cleaned=
 
-# step <what> <command...>: the output of the command is not printed, because it can hold a user name or a URL
+# step <what> <command...>: the output of the command goes to a file of its own, not to the screen, because it can
+# hold a user name or a URL. A FAIL line shows the exit code and a short list of known words found in the output:
+# HTTP status lines, status codes and error classes. Nothing else is copied.
 step() {
-  local what=$1
+  local what=$1 rc seen
   shift
-  if "$@" >"$out" 2>&1; then
+  n=$((n + 1))
+  out=$logs/$n.out
+  "$@" >"$out" 2>&1
+  rc=$?
+  if [ "$rc" -eq 0 ]; then
     echo "PASS $what"
     passed=$((passed + 1))
   else
-    echo "FAIL $what"
+    seen=$(grep -oE 'HTTP/[0-9.]+ [0-9]{3}|\b(401|403|404|409|422|429)\b|Permission denied \(publickey\)|Host key verification failed|unknown (flag|command)|Could not resolve|Connection (refused|closed|timed out)|Blocked by local rule' \
+      "$out" | sort -u | tr '\n' ',' | sed 's/,$//')
+    echo "FAIL $what (exit $rc; seen: ${seen:-nothing known}; step $n)"
     fails=$((fails + 1))
   fi
+  return "$rc"
 }
 
 not() { ! "$@"; }
 one_agent_key() { [ "$(ssh-add -l | grep -c .)" -eq 1 ]; }
 has_username() { [ -n "$(glab api user | jq -r '.username // empty')" ]; }
-# The proxy answers with its own 403 and no x-gitlab-meta header. GitLab answers with that header.
-refused_by_proxy() {
-  glab api -i -X PUT "projects/$enc" -f description=x >"$out" 2>&1
-  [ -s "$out" ] && grep -q '403' "$out" && ! grep -qi '^x-gitlab-meta:' "$out"
-}
 unsigned() { ! git cat-file commit HEAD | grep -q '^gpgsig'; }
-mr_has_note() { glab mr view "$mr" -R "$repo" --comments | grep -qF "$note"; }
+mr_has_note() { glab mr view "$branch" -R "$repo" --comments | grep -qF "$note"; }
 
-rm -rf "$work"
-mkdir -p "$work"
+# The deny step writes the current description back, so a failed deny list changes nothing in the project.
+# The proxy answers a refused write with 403, its own text and no x-gitlab-meta header. GitLab always sets that header.
+refused_by_proxy() {
+  local current
+  current=$(glab api "projects/$enc" | jq -r '.description // ""') || return 1
+  glab api -i -X PUT "projects/$enc" -f "description=$current" >"$out" 2>&1
+  grep -qE '^HTTP/[0-9.]+ 403' "$out" && grep -q 'Blocked by local rule' "$out" && ! grep -qi '^x-gitlab-meta:' "$out"
+}
+
+# The cleanup runs at the end and on an interrupt, and it runs once. It closes the issue and the merge request
+# that this run made, and deletes the branch.
+cleanup() {
+  [ -z "$cleaned" ] || return 0
+  cleaned=1
+  cd "$work/repo" 2>/dev/null || cd / || true
+  [ -z "$issue" ] || step "glab issue close" glab issue close "$issue" -R "$repo"
+  [ -z "$mr_made" ] || step "glab mr close" glab mr close "$branch" -R "$repo"
+  [ -z "$pushed" ] || step "git push --delete of the branch" git push -q origin --delete "$branch"
+  cd / || true
+  if [ "$fails" -eq 0 ]; then
+    rm -rf "$work" "$logs"
+  fi
+}
+trap cleanup EXIT
+
+rm -rf "$work" "$logs"
+mkdir -p "$work" "$logs"
 cd "$work" || exit 1
 
 step "glab api user answers a user name" has_username
@@ -72,29 +113,27 @@ date >sbx-kit-gitlab-live.txt
 git add sbx-kit-gitlab-live.txt
 step "git commit" git -c user.name=sbx-live -c user.email=sbx-live@example.invalid commit -q -m "test: a commit from the sandbox"
 step "the commit is unsigned" unsigned
-step "git push of a new branch" git push -q -u origin "$branch"
+step "git push of a new branch" git push -q -u origin "$branch" && pushed=1
 
-# The proof that glab names a project by its path for a write, and that the deny list lets such a write through
+# The proof that glab names a project by its path for a write, and that the deny list lets such a write through.
+# The merge request is addressed by its branch from here on.
 step "glab mr create" glab mr create -R "$repo" --source-branch "$branch" --target-branch "${default:-main}" \
-  --title "sbx-kit-gitlab live test" --description "Made by tests/live.sh." --yes
-mr=$(grep -oE 'merge_requests/[0-9]+' "$out" | grep -oE '[0-9]+$' | tail -1)
-step "glab mr create gave a merge request number" test -n "$mr"
-step "glab mr note" glab mr note "${mr:-0}" -R "$repo" -m "$note"
+  --title "sbx-kit-gitlab live test" --description "Made by tests/live.sh." --yes && mr_made=1
+step "glab mr note create" glab mr note create "$branch" -R "$repo" -m "$note"
 step "glab mr view --comments shows the note" mr_has_note
 step "glab issue create" glab issue create -R "$repo" --title "sbx-kit-gitlab live test" \
   --description "Made by tests/live.sh." --yes
-issue=$(grep -oE 'issues/[0-9]+' "$out" | grep -oE '[0-9]+$' | tail -1)
+# The last number of the URL: it works for /issues/<n> and for /work_items/<n>
+issue=$(grep -oE '/[0-9]+$' "$out" | tail -1 | tr -d /)
 step "glab issue create gave an issue number" test -n "$issue"
 step "the proxy refuses a change of the project settings (403, no x-gitlab-meta)" refused_by_proxy
 
-step "glab issue close" glab issue close "${issue:-0}" -R "$repo"
-step "glab mr close" glab mr close "${mr:-0}" -R "$repo"
-step "git push --delete of the branch" git push -q origin --delete "$branch"
-
-cd /
-rm -rf "$work" "$out"
+cleanup
 echo "$passed passed, $fails failed"
-[ "$fails" -eq 0 ] || exit 1
+if [ "$fails" -gt 0 ]; then
+  echo "the raw output of each step is in $logs in the sandbox; step numbers are in the FAIL lines"
+  exit 1
+fi
 echo "all passed"
 VM
 )

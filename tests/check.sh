@@ -68,17 +68,19 @@ mac() {
 reached() {
   local what=$1 status=$2
   shift 2
-  check "$what" "curl -sS -m 20 -D /tmp/h -o /dev/null -w '%{http_code}\n' $* >/tmp/s \
+  # The status goes to the log: a 429 means the rate limit of gitlab.com for requests with no valid token.
+  check "$what" "curl -sS -m 20 -D /tmp/h -o /dev/null -w '%{http_code}\n' $* >/tmp/s; echo \"status \$(cat /tmp/s)\" \
     && grep -qi '^x-gitlab-meta:' /tmp/h && grep -qxE '$status' /tmp/s"
 }
 
-# blocked <what> <curl arguments...>: the proxy refuses the request with 403. Each request carries a token header,
-# so a token that code in the VM brings opens no closed path either.
+# blocked <what> <curl arguments...>: the proxy refuses the request with 403 and its own text, and GitLab never sees
+# it. Each request carries a token header, so a token that code in the VM brings opens no closed path either.
 blocked() {
   local what=$1
   shift
-  check "$what" "curl -sS -m 20 -H 'PRIVATE-TOKEN: x' -D /tmp/h -o /dev/null -w '%{http_code}' $* >/tmp/s \
-    ; ! grep -qi '^x-gitlab-meta:' /tmp/h && [ \"\$(cat /tmp/s)\" = 403 ]"
+  check "$what" "curl -sS -m 20 -H 'PRIVATE-TOKEN: x' -D /tmp/h -o /tmp/b -w '%{http_code}' $* >/tmp/s \
+    ; ! grep -qi '^x-gitlab-meta:' /tmp/h && [ \"\$(cat /tmp/s)\" = 403 ] \
+      && grep -q '^Blocked by local rule for gitlab\.com:' /tmp/b"
 }
 
 # create <sandbox> <sbx env create arguments...>
@@ -92,7 +94,7 @@ create() {
   fi
 }
 
-# The check asks for closed paths of gitlab.com, so the host is in the blocked list. A DNS lookup of gitlab.com is
+# The check asks for closed paths of gitlab.com and for its plain HTTP, so the host is in the blocked list. A DNS lookup of gitlab.com is
 # there too, with the search domain of the sandbox. The apt hosts are the base image's.
 no_other_blocked_host() {
   local policy hosts
@@ -103,8 +105,13 @@ no_other_blocked_host() {
     echo "the log of this run has no allowed request to gitlab.com"
     return 1
   }
+  jq -e --arg started "$started" '[.blocked[]? | select(.last_seen >= $started and .host == "gitlab.com:443"
+    and .reason == "Denied by local rule")] | length > 0' <<<"$policy" >/dev/null || {
+    echo "the log of this run has no request to gitlab.com:443 that a rule of the kit denied"
+    return 1
+  }
   hosts=$(jq -r --arg started "$started" '.blocked[]? | select(.last_seen >= $started) | .host' <<<"$policy" |
-    sort -u | grep -vxE '(deb\.debian\.org|dhi\.io):80|gitlab\.com(:443)?|gitlab\.com\.[a-z0-9.-]+\.internal' || true)
+    sort -u | grep -vxE '(deb\.debian\.org|dhi\.io):80|gitlab\.com(:443|:80)?|gitlab\.com\.[a-z0-9.-]+\.internal' || true)
   [ -z "$hosts" ] || {
     echo "blocked:"
     echo "$hosts"
@@ -140,52 +147,91 @@ assertions() {
   check "the agent context of the kit is there$s" 'grep -qsx "# GitLab" "$HOME"/.claude/kits-agent-context/*.md'
 
   pid=$(sbx exec "$current" sh -c "curl -sS -m 20 $api/projects/$p | jq -r .id" 2>>"$log" || true)
+  if [[ $pid =~ ^[0-9]+$ ]]; then
+    pass "the numeric id of the project is known$s"
+  else
+    fail "the numeric id of the project is known$s"
+  fi
   blocked "the removal of the project is closed$s" -X DELETE "$api/projects/$p"
   blocked "the settings of the project are closed$s" -X PUT "$api/projects/$p"
   blocked "the settings of the project by its numeric id are closed$s" -X PUT "$api/projects/${pid:-none}"
   blocked "a new project is closed$s" -X POST "$api/projects"
-  blocked "a fork is closed$s" -X POST "$api/projects/$p/fork"
   # The proxy matches a rule path without regard to letter case.
   blocked "a change of letter case does not open an admin path$s" -X POST "$api/projects/$p/HOOKS"
   local sub
-  for sub in members variables hooks deploy_keys deploy_tokens access_tokens protected_branches protected_tags; do
+  for sub in fork members invitations share variables hooks deploy_keys deploy_tokens access_tokens \
+    protected_branches protected_tags remote_mirrors integrations services; do
     blocked "a write on the $sub of the project is closed$s" -X POST "$api/projects/$p/$sub"
   done
   blocked "a write below the variables of the project is closed$s" -X PUT "$api/projects/$p/variables/X"
   blocked "a write below the members of the project is closed$s" -X DELETE "$api/projects/$p/members/1"
+  blocked "a write below the integrations of the project is closed$s" -X PUT "$api/projects/$p/integrations/slack"
   # The proxy decodes %2F before it matches, so a project path is two or more segments: the rules take ** for it.
   blocked "the hooks of the project by its numeric id are closed$s" -X POST "$api/projects/${pid:-none}/hooks"
   blocked "the hooks of a project in a subgroup are closed$s" -X POST "$api/projects/gitlab-org%2Fsub%2Fproj/hooks"
   blocked "the hooks of the project with a lower-case %2f are closed$s" -X POST "$api/projects/gitlab-org%2fcli/hooks"
+  # GitLab takes a format suffix (.json, .txt, .xml) on a path, and the proxy matches the path as it is.
+  blocked "the hooks of the project with a .json suffix are closed$s" -X POST "$api/projects/$p/hooks.json"
+  blocked "the hooks of the project with a .txt suffix are closed$s" -X POST "$api/projects/$p/hooks.txt"
+  blocked "a new project with a .json suffix is closed$s" -X POST "$api/projects.json"
+  blocked "the settings of the project with a .json suffix are closed$s" -X PUT "$api/projects/$p.json"
+  blocked "a new SSH key of the user with a .json suffix is closed$s" -X POST "$api/user/keys.json"
+  blocked "a new group with a .json suffix is closed$s" -X POST "$api/groups.json"
+  blocked "the hooks of the project with a trailing slash are closed$s" -X POST "$api/projects/$p/hooks/"
+  blocked "the removal of the project with a trailing slash is closed$s" -X DELETE "$api/projects/$p/"
+  # GitLab takes a POST with X-HTTP-Method-Override or a form field _method as that method.
+  blocked "a POST with a method override DELETE on the project is closed$s" \
+    -X POST -H "'X-HTTP-Method-Override: DELETE'" "$api/projects/$p"
+  blocked "a POST with a form field _method=DELETE on the project is closed$s" \
+    -X POST -d _method=DELETE "$api/projects/$p"
   blocked "a new SSH key of the user is closed$s" -X POST "$api/user/keys"
+  blocked "a new GPG key of the user is closed$s" -X POST "$api/user/gpg_keys"
+  blocked "a new runner of the user is closed$s" -X POST "$api/user/runners"
   blocked "a new token of the user is closed$s" -X POST "$api/user/personal_access_tokens"
+  # A rotation revokes the token and sends the new value back in the response body, into the VM.
+  blocked "a rotation of the token is closed$s" -X POST "$api/personal_access_tokens/self/rotate"
+  blocked "a rotation of the token with a .json suffix is closed$s" -X POST "$api/personal_access_tokens/self/rotate.json"
+  blocked "the revocation of the token is closed$s" -X DELETE "$api/personal_access_tokens/self"
+  reached "a read of the token is open, for glab auth status$s" 401 -H "'PRIVATE-TOKEN: x'" "$api/personal_access_tokens/self"
   blocked "a new group is closed$s" -X POST "$api/groups"
+  # The token never goes out in clear text: plain HTTP of the host is closed on every path.
+  blocked "plain HTTP of the host is closed$s" http://gitlab.com/api/v4/user
   # A write that the deny list does not name gets to GitLab, which refuses the made-up token.
   reached "a new merge request gets to GitLab$s" 401 -H "'PRIVATE-TOKEN: x'" -X POST "$api/projects/$p/merge_requests"
   reached "a change of a merge request gets to GitLab$s" 401 \
     -H "'PRIVATE-TOKEN: x'" -X PUT "$api/projects/$p/merge_requests/1"
-  reached "a new issue by the numeric project id gets to GitLab$s" 401 \
-    -H "'PRIVATE-TOKEN: x'" -X POST "$api/projects/${pid:-none}/issues"
+  reached "a new note on a merge request gets to GitLab$s" 401 \
+    -H "'PRIVATE-TOKEN: x'" -X POST "$api/projects/$p/merge_requests/1/notes"
+  reached "a change of a note on a merge request gets to GitLab$s" 401 \
+    -H "'PRIVATE-TOKEN: x'" -X PUT "$api/projects/$p/merge_requests/1/notes/1"
+  # The price of the method-override lock: a POST on a numeric project id one level down is closed. glab uses the
+  # project path (group%2Fproject), which stays open.
+  blocked "a new issue by the numeric project id is closed$s" -X POST "$api/projects/${pid:-none}/issues"
+  reached "a new issue by the project path gets to GitLab$s" 401 -H "'PRIVATE-TOKEN: x'" -X POST "$api/projects/$p/issues"
 }
 
+# refuses <arg> <sbx kit validate arguments...>: validate fails, and for the pattern of that arg.
 # The host and the host keys stand in a root command: a quote or a newline in them would break out of it.
 refuses() {
-  ! sbx kit validate "$repo" "$@"
+  local arg=$1 out
+  shift
+  ! out=$(sbx kit validate "$repo" "$@" 2>&1) && grep -qF "kit arg \"$arg\": value" <<<"$out" &&
+    grep -qF "does not match pattern" <<<"$out"
 }
 
 good_keys='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf'
 mac "the kit is valid with a host and a host key" \
   sbx kit validate "$repo" --kit-arg host=gitlab.com --kit-arg "hostKeys=$good_keys"
 for bad_host in "a'b" 'a b' '-a' 'a;b' ''; do
-  mac "the kit refuses the host '$bad_host'" refuses --kit-arg "host=$bad_host" --kit-arg "hostKeys=$good_keys"
+  mac "the kit refuses the host '$bad_host'" refuses host --kit-arg "host=$bad_host" --kit-arg "hostKeys=$good_keys"
 done
 for bad_keys in "$good_keys'" "$good_keys"$'\n'"x" 'ssh-dss AAAA' "$good_keys,"; do
   shown=${bad_keys//$'\n'/\\n}
   mac "the kit refuses the host keys '${shown:0:12}...${shown: -4}'" \
-    refuses --kit-arg host=gitlab.com --kit-arg "hostKeys=$bad_keys"
+    refuses hostKeys --kit-arg host=gitlab.com --kit-arg "hostKeys=$bad_keys"
 done
 mac "the kit refuses the SSH port '22a'" \
-  refuses --kit-arg host=gitlab.com --kit-arg "hostKeys=$good_keys" --kit-arg sshPort=22a
+  refuses sshPort --kit-arg host=gitlab.com --kit-arg "hostKeys=$good_keys" --kit-arg sshPort=22a
 
 rm -rf "$ws"
 mkdir -p "$ws"

@@ -65,45 +65,43 @@ capabilities:
           - "${{ kit.args.host }}"
         # A second lock for a token that is broader than the README asks for. The list is not complete, and GraphQL
         # mutations (/api/graphql) pass it: the scope of the token stays the first lock.
-        # The deny entry names port 443. A path rule on the bare host makes sbx inspect every connection to it as HTTP,
-        # and the proxy then closes SSH ("l7 enforcement unavailable").
-        # The proxy decodes %2F before it matches, so the project path of glab (group%2Fproject) is two or more
-        # segments. A rule below a project takes ** for the project; a rule for the project itself cannot know its
-        # depth, so it names a numeric id (*) and a project of one group (*/*), with no POST: POST
-        # /projects/<id>/merge_requests and /issues stay open.
+        # - Ports: plain HTTP (80) is closed on every path, so the token never goes out in clear text. The path rules
+        #   name port 443: a path rule on the bare host makes sbx inspect every connection to it as HTTP, and the proxy
+        #   then closes SSH ("l7 enforcement unavailable"). A host that serves its API on another HTTPS port gets no
+        #   deny list.
+        # - The proxy decodes %2F before it matches, so the project path of glab (group%2Fproject) is two or more
+        #   segments. A rule below a project takes ** for the project. A rule for the project itself cannot know its
+        #   depth: it names a numeric id (*) and a project of one group (*/*). A project of a subgroup, by its path, is
+        #   not covered there.
+        # - Every entry denies POST too: GitLab takes a POST with X-HTTP-Method-Override or a form field _method as
+        #   PUT or DELETE. The price: a POST on /projects/<numeric id>/<name> (issues, merge_requests) is closed; the
+        #   project path that glab uses stays open.
+        # - GitLab takes a format suffix (.json, .txt, .xml), so each name also stands with ".*".
+        # - The proxy matches a path without regard to letter case.
         deny:
-          - hosts: ["${{ kit.args.host }}:443"]
-            methods: [PUT, PATCH, DELETE]
-            paths:
-              - "/api/v4/projects/*/*"                    # the settings of a project of one group, and its removal
+          - hosts: ["${{ kit.args.host }}:80"]
+            methods: [ANY]
           - hosts: ["${{ kit.args.host }}:443"]
             methods: [POST, PUT, PATCH, DELETE]
             paths:
               - "/api/v4/projects"                        # a new project
+              - "/api/v4/projects.*"
               - "/api/v4/projects/*"                      # the settings of a project by id, and its removal
-              - "/api/v4/projects/**/fork"
-              - "/api/v4/projects/**/fork/**"
-              - "/api/v4/projects/**/members"
-              - "/api/v4/projects/**/members/**"
-              - "/api/v4/projects/**/variables"
-              - "/api/v4/projects/**/variables/**"
-              - "/api/v4/projects/**/hooks"
-              - "/api/v4/projects/**/hooks/**"
-              - "/api/v4/projects/**/deploy_keys"
-              - "/api/v4/projects/**/deploy_keys/**"
-              - "/api/v4/projects/**/deploy_tokens"
-              - "/api/v4/projects/**/deploy_tokens/**"
-              - "/api/v4/projects/**/access_tokens"
-              - "/api/v4/projects/**/access_tokens/**"
-              - "/api/v4/projects/**/protected_branches"
-              - "/api/v4/projects/**/protected_branches/**"   # a branch name can hold a slash
-              - "/api/v4/projects/**/protected_tags"
-              - "/api/v4/projects/**/protected_tags/**"
-              - "/api/v4/user/keys"
-              - "/api/v4/user/keys/**"
-              - "/api/v4/user/personal_access_tokens"
-              - "/api/v4/user/personal_access_tokens/**"
+              - "/api/v4/projects/*/*"                    # the same for a project of one group, by its path
+              # Access, credentials, and the ways out of the project: grants, events and mirrors to other hosts.
+              # A branch or tag name can hold a slash, hence /** below each name.
+              - "/api/v4/projects/**/{fork,members,invitations,share,variables,hooks,deploy_keys,deploy_tokens,access_tokens,protected_branches,protected_tags,remote_mirrors,integrations,services}"
+              - "/api/v4/projects/**/{fork,members,invitations,share,variables,hooks,deploy_keys,deploy_tokens,access_tokens,protected_branches,protected_tags,remote_mirrors,integrations,services}.*"
+              - "/api/v4/projects/**/{fork,members,invitations,share,variables,hooks,deploy_keys,deploy_tokens,access_tokens,protected_branches,protected_tags,remote_mirrors,integrations,services}/**"
+              - "/api/v4/user/{keys,gpg_keys,personal_access_tokens,runners}"
+              - "/api/v4/user/{keys,gpg_keys,personal_access_tokens,runners}.*"
+              - "/api/v4/user/{keys,gpg_keys,personal_access_tokens,runners}/**"
+              # The rotation of a token sends the new value back in the response body, into the VM. GET stays open.
+              - "/api/v4/personal_access_tokens"
+              - "/api/v4/personal_access_tokens.*"
+              - "/api/v4/personal_access_tokens/**"
               - "/api/v4/groups"
+              - "/api/v4/groups.*"
               - "/api/v4/groups/**"
 
   # The VM sees a placeholder in GITLAB_TOKEN. The proxy sets the bound token as a Bearer header on the host, which

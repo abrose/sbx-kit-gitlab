@@ -1,0 +1,187 @@
+# sbx-kit-gitlab
+
+A [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) kit (schema 3, mixin). It lets `git` over SSH and the
+`glab` CLI work in a sandbox for one GitLab host. The token stays on the Mac side of the sbx proxy. The VM holds only
+a placeholder. The SSH key stays in an agent on the Mac.
+
+> [!WARNING]
+> The proxy gives **every process in the VM** the full scope of the token on the host, with no header needed. Code in
+> the VM can call the API without `glab`. Use the narrowest token you can (see "The token").
+>
+> The text of a merge request, an issue or a comment is **untrusted input**. An agent that reads it can get an
+> instruction from a stranger. Never let such text steer a sandbox that holds a wide token.
+>
+> A forwarded SSH agent signs with **every key it holds**. Give sbx a **separate agent** that holds only the client
+> key (see "The SSH agent"). Never forward your everyday agent.
+
+## What the kit does
+
+| Part | What |
+|---|---|
+| SSH config and host keys | The VM trusts only the host keys that you pass as `hostKeys`. `/etc/ssh/ssh_known_hosts.d/sbx-kit-gitlab` holds them, and `/etc/ssh/ssh_config.d/sbx-kit-gitlab.conf` makes ssh strict for the host (`StrictHostKeyChecking yes`, no key update, no prompt). A wrong key makes ssh refuse |
+| `glab` | The kit image adds `glab` 1.118.0 (arm64), checked against a pinned SHA256. The install step sets the host, SSH as git protocol, no update check and no telemetry |
+| Network rules | The host is allowed (HTTPS and SSH). A deny list closes plain HTTP and the admin paths of the API (see "Limits") |
+| The credential | The service `gitlab` has the placeholder `GITLAB_TOKEN`. The proxy sets the bound token as `Authorization: Bearer` on each request to the host |
+| SSH agent | The agent of the Mac is forwarded into the VM. The key signs on the Mac and never enters the VM |
+| Agent context | A short `# GitLab` section tells the agent how to use the host and that merge request text is untrusted |
+
+A commit made in the sandbox is unsigned. The kit sets no signing key.
+
+## The token
+
+1. Create a **project access token** or a **group access token** with the scope `api` only and the shortest expiry
+   that you can live with. Give it the role Developer, not Maintainer or Owner. The token then lives in one project
+   or one group.
+2. Fallback: a personal access token with the scope `api` only. It has the power of your whole account on the host.
+   Use it only when a project or group token is not an option.
+3. A fine-grained token is an option only on GitLab 19.2 or newer.
+4. Store the token in gopass. The project file below reads it with a command, so the value never stands in a file:
+
+   ```bash
+   gopass insert sbx/gitlab-token
+   ```
+
+The gopass path `sbx/gitlab-token` is the one that `tests/sbxenv-live.yaml` uses. Change the path in that file if
+yours differs.
+
+## The SSH agent
+
+Start a **separate** agent. Load only the client key into it. Then point sbx at it.
+
+1. Start the agent on a socket of your choice:
+
+   ```bash
+   ssh-agent -a <socket>
+   ```
+
+2. Load only the client key, with a lifetime in hours:
+
+   ```bash
+   SSH_AUTH_SOCK=<socket> ssh-add -t <hours> <path of the client key>
+   ```
+
+3. Tell sbx to forward that agent, and restart the daemon. Run all three commands in the sbx instance that the
+   project uses:
+
+   ```bash
+   sbx settings set ssh.agentForwardingEnabled true
+   sbx settings set ssh.agentSocketPath <socket>
+   sbx daemon restart
+   ```
+
+After each reboot of the Mac, load the key again **before** you start a sandbox. The separate agent is gone after a
+reboot, and with no key `git` over SSH fails fast with "Permission denied (publickey)".
+
+## The host keys
+
+The `hostKeys` arg pins the SSH host keys. Do not take them from `ssh-keyscan` alone: that trusts the first answer.
+
+1. Get the fingerprints from the admin of the host, or from its published list. For gitlab.com that is the page
+   "SSH host keys fingerprints" in docs.gitlab.com.
+2. Compare them with what the host answers now:
+
+   ```bash
+   ssh-keyscan <host> | ssh-keygen -lf -
+   ```
+
+3. Pass the keys as `hostKeys`: `<type> <base64>` pairs with commas between them.
+
+   ```text
+   ssh-ed25519 AAAA...,ecdsa-sha2-nistp256 AAAA...,ssh-rsa AAAA...
+   ```
+
+`tests/sbxenv.yaml` holds the three published keys of gitlab.com as an example.
+
+## The project file
+
+The file of the sbx environment. `quillmart` is a sample name.
+
+```yaml
+schemaVersion: "1"
+agent: sbx-kit-claude
+kits:
+  - docker.io/docker/sbx-kit-claude:latest
+  - source: git+https://<kit host>/<kit owner>/sbx-kit-gitlab.git#<sha of the commit>
+    args:
+      host: <host>                      # for example gitlab.com
+      hostKeys: >-
+        <type> <base64>,<type>
+        <base64>
+workspace: ./quillmart
+# The approval of the kit credential. The service name is the kit arg "service" (default gitlab).
+bindings:
+  gitlab:
+    apiKey:
+      domains: [<host>]
+secrets:
+  gitlab:
+    command: /opt/homebrew/bin/gopass show -o sbx/gitlab-token
+    snapshot: true
+```
+
+- Pin the kit by the SHA of a commit, never by a branch name.
+- The `bindings` entry approves the credential for the host. Without it the proxy injects nothing.
+- The `secrets` entry tells sbx where the value comes from. `snapshot: true` reads it at create time.
+- `kit.allowedSources` in the sbx settings must allow the kit source.
+- The first `sbx env create` runs in **the terminal of the owner**, because sbx asks to approve the network rules and
+  the binding.
+
+## Args
+
+| Arg | Required | Meaning |
+|---|---|---|
+| `host` | yes | The GitLab host, for example `gitlab.com` |
+| `hostKeys` | yes | The SSH host keys, `<type> <base64>` pairs with commas between them. Types: ed25519, ecdsa-nistp256/384/521, rsa |
+| `sshPort` | no | The SSH port of the host. Default `22` |
+| `service` | no | The name of the kit credential. The project file binds the token to it. Default `gitlab` |
+
+## Limits
+
+**The deny list** is a second lock for a token that is wider than this README asks for. It is not complete. The scope
+of the token is the first lock.
+
+- **Ports.** The deny list names `<host>:443`. A deny path rule on a bare host makes sbx inspect every connection to
+  it as HTTP, and the proxy then closes SSH (the sbx log says "l7 enforcement unavailable" on port 22). A host that
+  serves its API on another HTTPS port gets no deny list. Plain HTTP (port 80) is closed entirely, so the token never
+  goes out in clear text.
+- **`**` in the rules.** The proxy decodes `%2F` before it matches, so `group%2Fproject` is two or more segments. The
+  rules use `**` for the project.
+- **A path with a denied name.** A write by path is refused on a project, group, branch or file whose path has a
+  segment named like a denied name: `hooks`, `members`, `fork`, `share`, `services`, `integrations`, `invitations`,
+  `variables`, `triggers`, and so on. A suffix does not help: `hooks.json` and `services.yaml` are refused too. There
+  is no workaround by numeric id, because a POST on `/projects/<id>/<name>` is refused (the method-override fix:
+  GitLab takes a POST with `X-HTTP-Method-Override` or `_method` as PUT or DELETE, so every entry denies POST).
+- **A project in a subgroup.** A PUT or DELETE on a project in a subgroup, addressed by its path, is not denied. The
+  token scope is the lock there.
+- **`users/**` is denied.** Harmless user writes such as follow are refused too.
+- **Known gaps:** `projects/**/runners`, `projects/**/pipeline_schedules`, `/api/v4/hooks`, `/api/v4/application/**`,
+  and GraphQL mutations (`/api/graphql` is one path for every project, so no rule can bind it).
+- **No HTTPS git.** Clone, fetch and push go over SSH only.
+- **One host per kit entry.** A second host is a second kit entry with another `service`.
+- **Rate limit.** gitlab.com rate-limits requests without a token per IP address. `tests/check.sh` retries once and
+  then exits 3 with "gitlab.com rate limit: wait an hour and run again".
+- **Commits are unsigned.**
+
+## Tests
+
+`tests/check.sh` needs no token. It creates the sandboxes `check-gitlab` and `check-gitlab-badkey` on the base image
+`sbx-stack-base`, asserts the rules, the SSH config and the host keys, and removes both. It reads public projects of
+gitlab.com only. Run `build.sh` in `sbx-stack-base` first.
+
+```bash
+bash tests/check.sh
+```
+
+`tests/live.sh` needs a real token, so only the owner of the token starts it. It runs on a scratch project that the
+token covers. It leaves one closed merge request and one closed issue there. It prints PASS and FAIL lines and counts,
+and no user name and no URL.
+
+```bash
+sbx env create --name check-gitlab-live tests/sbxenv-live.yaml
+bash tests/live.sh check-gitlab-live <group>/<repo>
+sbx env rm --force --name check-gitlab-live tests/sbxenv-live.yaml
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

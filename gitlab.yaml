@@ -104,7 +104,7 @@ capabilities:
               # Access, credentials, the settings that lock merges, and the ways out of the project: grants, the CI job
               # tokens of other projects (job_token_scope), events and mirrors to other hosts. The lock is
               # protected_branches, protected_tags, push_rule, approval_rules, approvals and approval_settings: a token
-              # with Maintainer rights cannot weaken them from the VM. Approve and merge are not denied: GitLab
+              # with Maintainer rights cannot weaken them over REST (GraphQL can). Approve and merge are not denied: GitLab
               # settings decide who may merge. A branch or tag name can hold a slash, hence /** below each name.
               - "/api/v4/projects/**/{fork,members,invitations,share,hooks,deploy_keys,deploy_tokens,access_tokens,protected_branches,protected_tags,remote_mirrors,integrations,services,job_token_scope,approval_rules,approvals,approval_settings,push_rule}"
               - "/api/v4/projects/**/{fork,members,invitations,share,hooks,deploy_keys,deploy_tokens,access_tokens,protected_branches,protected_tags,remote_mirrors,integrations,services,job_token_scope,approval_rules,approvals,approval_settings,push_rule}.*"

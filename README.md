@@ -61,10 +61,14 @@ yours differs.
 ## Before the first task: GitLab settings
 
 The kit does not block approve or merge. With a token that may merge, any process in the VM can merge: through REST,
-through the quick actions `/merge` and `/approve` in a note, and through GraphQL. The deny list guards only the
-settings that form the lock (see "Limits"). The lock itself is GitLab. Check these settings for each project:
+through the quick actions `/merge` and `/approve` in a note, and through GraphQL. For merges, the deny list guards
+only the settings that form the lock, and only over REST (see "Limits"). GraphQL and a PUT on a project in a subgroup
+pass it. The real lock is the role of the token user: a Developer cannot change these settings by any path. A
+personal token of a user with the Maintainer or Owner role on the project breaks the lock. Then any process in the
+VM can change the settings and merge. Check these settings for each project:
 
-- [ ] Protect the target branch with "Allowed to merge: Maintainers", and use a token with the Developer role.
+- [ ] Use a token whose user has the Developer role on the project.
+- [ ] Protect the target branch with "Allowed to merge: Maintainers" and "Allowed to push: Maintainers" (or "No one"). Turn force push off.
 - [ ] Require at least 1 approval.
 - [ ] Turn on "Prevent approval by the author".
 - [ ] Mark each secret CI variable as protected.
@@ -177,7 +181,8 @@ of the token is the first lock.
   schedules and cluster agents do not work in the sandbox.
 - **Approve and merge are not blocked.** The deny list guards the settings that lock merges: `protected_branches`,
   `protected_tags`, `push_rule`, `approval_rules`, `approvals` and `approval_settings` of a project. A token with the
-  Maintainer role cannot weaken them from the VM. It does not stop an approve or a merge. See "Before the first task:
+  Maintainer role cannot weaken them over REST. It can through GraphQL and by a PUT on a subgroup project. The
+  Developer role is the real lock. The deny list does not stop an approve or a merge. See "Before the first task:
   GitLab settings".
 - **A path with a denied name.** A write by path is refused on a project, group, branch or file whose path has a
   segment named like a denied name. The denied names are `fork`, `members`, `invitations`, `share`, `hooks`,
@@ -185,12 +190,12 @@ of the token is the first lock.
   `integrations`, `services`, `job_token_scope`, `approval_rules`, `approvals`, `approval_settings` and `push_rule`.
   A read is refused too for the credential names `variables`, `triggers`, `secure_files`, `cluster_agents` and
   `pipeline_schedules`: for example the file `ci/variables/x.yml` read through the API, or any read of a project
-  named `triggers`. A suffix on the
-  last segment does not help: `hooks.json` and `services.yaml` are refused too. There is no workaround by numeric
+  named `triggers`. A suffix on the last segment does not help: `hooks.json` and `services.yaml` are refused too.
+  There is no workaround by numeric
   id, because a POST on `/projects/<id>/<name>` is refused (the method-override fix: GitLab takes a POST with
   `X-HTTP-Method-Override` or `_method` as PUT or DELETE, so every entry denies POST).
-- **A project in a subgroup.** A PUT or DELETE on a project in a subgroup, addressed by its path, is not denied. The
-  token scope is the lock there.
+- **A project in a subgroup.** A PUT or DELETE on a project in a subgroup, addressed by its path, is not denied. That PUT
+  carries the merge settings. The Developer role of the token user is the lock there.
 - **`users/**` is denied.** Harmless user writes such as follow are refused too.
 - **The role is the only lock for GraphQL and CI.** With the Developer role, GraphQL cannot mint tokens or read CI
   variables. With a personal token, code in the VM can do both through `/api/graphql`, and the deny list cannot stop

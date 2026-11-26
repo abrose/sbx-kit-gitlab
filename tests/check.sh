@@ -211,6 +211,9 @@ assertions() {
     -X PUT "$api/projects/$p/merge_requests/1/merge.json"
   blocked "a merge of a merge request by the numeric project id is closed$s" \
     -X PUT "$api/projects/${pid:-none}/merge_requests/1/merge"
+  blocked "a reset of the approvals of a merge request is closed$s" \
+    -X PUT "$api/projects/$p/merge_requests/1/reset_approvals"
+  blocked "a merge request on a merge train is closed$s" -X POST "$api/projects/$p/merge_trains/merge_requests/1"
   blocked "a change of the approval rules of a merge request is closed$s" \
     -X POST "$api/projects/$p/merge_requests/1/approval_rules"
   blocked "a change of the approvals of a merge request is closed$s" \

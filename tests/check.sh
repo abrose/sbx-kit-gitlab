@@ -180,9 +180,29 @@ assertions() {
   blocked "a change of letter case does not open an admin path$s" -X POST "$api/projects/$p/HOOKS"
   local sub
   for sub in fork members invitations share variables hooks deploy_keys deploy_tokens access_tokens \
-    protected_branches protected_tags remote_mirrors integrations services; do
+    protected_branches protected_tags remote_mirrors integrations services job_token_scope approval_rules approvals \
+    push_rule secure_files cluster_agents pipeline_schedules; do
     blocked "a write on the $sub of the project is closed$s" -X POST "$api/projects/$p/$sub"
   done
+  # A read that hands a credential back to the VM is closed too: CI variables, trigger tokens, signing files, the
+  # variables of a pipeline schedule. A cluster agent token comes back in the body of its POST.
+  blocked "a read of the variables of the project is closed$s" -X GET "$api/projects/$p/variables"
+  blocked "a read of a variable of the project is closed$s" -X GET "$api/projects/$p/variables/X"
+  blocked "a read of the variables of the project with a .json suffix is closed$s" \
+    -X GET "$api/projects/$p/variables.json"
+  blocked "a read of the variables of a group is closed$s" -X GET "$api/groups/gitlab-org/variables"
+  blocked "a read of the variables of a subgroup is closed$s" -X GET "$api/groups/gitlab-org%2Fsub/variables"
+  blocked "a read of the trigger tokens of the project is closed$s" -X GET "$api/projects/$p/triggers"
+  blocked "a download of a secure file is closed$s" -X GET "$api/projects/$p/secure_files/1/download"
+  blocked "a read of a pipeline schedule is closed$s" -X GET "$api/projects/$p/pipeline_schedules/1"
+  blocked "a read of the cluster agents is closed$s" -X GET "$api/projects/$p/cluster_agents"
+  blocked "a new cluster agent token is closed$s" -X POST "$api/projects/$p/cluster_agents/1/tokens"
+  # Access and merge governance: which CI job tokens reach the project, approval rules, push rules.
+  blocked "a change of the job token scope is closed$s" -X PATCH "$api/projects/$p/job_token_scope"
+  blocked "a new entry of the job token allowlist is closed$s" -X POST "$api/projects/$p/job_token_scope/allowlist"
+  blocked "a change of an approval rule is closed$s" -X PUT "$api/projects/$p/approval_rules/1"
+  blocked "a change of the approval settings is closed$s" -X POST "$api/projects/$p/approvals"
+  blocked "a change of the push rule is closed$s" -X PUT "$api/projects/$p/push_rule"
   blocked "a write below the variables of the project is closed$s" -X PUT "$api/projects/$p/variables/X"
   blocked "a write below the members of the project is closed$s" -X DELETE "$api/projects/$p/members/1"
   blocked "a write below the integrations of the project is closed$s" -X PUT "$api/projects/$p/integrations/slack"
@@ -207,6 +227,7 @@ assertions() {
   blocked "a new SSH key of the user is closed$s" -X POST "$api/user/keys"
   blocked "a new GPG key of the user is closed$s" -X POST "$api/user/gpg_keys"
   blocked "a new runner of the user is closed$s" -X POST "$api/user/runners"
+  blocked "a new email of the user is closed$s" -X POST "$api/user/emails"
   blocked "a new token of the user is closed$s" -X POST "$api/user/personal_access_tokens"
   # A rotation revokes the token and sends the new value back in the response body, into the VM.
   blocked "a rotation of the token is closed$s" -X POST "$api/personal_access_tokens/self/rotate"
@@ -242,6 +263,14 @@ assertions() {
     -H "'PRIVATE-TOKEN: x'" -X POST "$api/projects/$p/merge_requests/1/notes"
   reached "a change of a note on a merge request gets to GitLab$s" 401 \
     -H "'PRIVATE-TOKEN: x'" -X PUT "$api/projects/$p/merge_requests/1/notes/1"
+  reached "a reply in a thread of a merge request gets to GitLab$s" 401 \
+    -H "'PRIVATE-TOKEN: x'" -X POST "$api/projects/$p/merge_requests/1/discussions/1/notes"
+  reached "an approval of a merge request gets to GitLab$s" 401 \
+    -H "'PRIVATE-TOKEN: x'" -X POST "$api/projects/$p/merge_requests/1/approve"
+  reached "a merge of a merge request gets to GitLab$s" 401 \
+    -H "'PRIVATE-TOKEN: x'" -X PUT "$api/projects/$p/merge_requests/1/merge"
+  reached "a new note on an issue gets to GitLab$s" 401 \
+    -H "'PRIVATE-TOKEN: x'" -X POST "$api/projects/$p/issues/1/notes"
   # The price of the method-override lock: a POST on a numeric project id one level down is closed. glab uses the
   # project path (group%2Fproject), which stays open.
   blocked "a new issue by the numeric project id is closed$s" -X POST "$api/projects/${pid:-none}/issues"
@@ -269,8 +298,14 @@ for bad_keys in "$good_keys'" "$good_keys"$'\n'"x" 'ssh-dss AAAA' "$good_keys,";
   mac "the kit refuses the host keys '${shown:0:12}...${shown: -4}'" \
     refuses hostKeys --kit-arg host=gitlab.com --kit-arg "hostKeys=$bad_keys"
 done
-mac "the kit refuses the SSH port '22a'" \
-  refuses sshPort --kit-arg host=gitlab.com --kit-arg "hostKeys=$good_keys" --kit-arg sshPort=22a
+for bad_port in 22a 0 022 65536 99999; do
+  mac "the kit refuses the SSH port '$bad_port'" \
+    refuses sshPort --kit-arg host=gitlab.com --kit-arg "hostKeys=$good_keys" --kit-arg "sshPort=$bad_port"
+done
+for good_port in 1 2222 65535; do
+  mac "the kit takes the SSH port '$good_port'" \
+    sbx kit validate "$repo" --kit-arg host=gitlab.com --kit-arg "hostKeys=$good_keys" --kit-arg "sshPort=$good_port"
+done
 
 rm -rf "$ws"
 mkdir -p "$ws"

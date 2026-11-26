@@ -32,8 +32,7 @@ a placeholder. The SSH key stays in an agent on the Mac.
 | Network rules | The host is allowed (HTTPS and SSH). A deny list closes plain HTTP, the admin paths of the API and the paths that hand a credential back to the VM (see "Limits") |
 | The credential | The kit credential, named by the `service` arg (default `gitlab`), has the placeholder `GITLAB_TOKEN`. The proxy sets the bound token as `Authorization: Bearer` on each request to the host |
 | SSH agent | The agent of the Mac is forwarded into the VM. The key signs on the Mac and never enters the VM |
-| Agent context | A short `# GitLab` section tells the agent how to use the host, that merge request text is untrusted, and that a person approves and merges |
-| Who merges | The agent opens merge requests and answers comments. A person approves and merges outside the VM. The deny list blocks the REST merge and approve paths only; quick actions and GraphQL pass it, and branch protection in GitLab is the lock (see "Limits") |
+| Agent context | A short `# GitLab` section tells the agent how to use the host, that merge request text is untrusted, and that a person approves and merges. This is guidance, not a lock |
 
 A commit made in the sandbox is unsigned. The kit sets no signing key.
 
@@ -58,6 +57,17 @@ A commit made in the sandbox is unsigned. The kit sets no signing key.
 
 The gopass path `sbx/gitlab-token` is the one that `tests/sbxenv-live.yaml` uses. Change the path in that file if
 yours differs.
+
+## Before the first task: GitLab settings
+
+The kit does not block approve or merge. With a token that may merge, any process in the VM can merge: through REST,
+through the quick actions `/merge` and `/approve` in a note, and through GraphQL. The deny list guards only the
+settings that form the lock (see "Limits"). The lock itself is GitLab. Check these settings for each project:
+
+- [ ] Protect the target branch with "Allowed to merge: Maintainers", and use a token with the Developer role.
+- [ ] Require at least 1 approval.
+- [ ] Turn on "Prevent approval by the author".
+- [ ] Mark each secret CI variable as protected.
 
 ## The SSH agent
 
@@ -165,16 +175,10 @@ of the token is the first lock.
   `secure_files`, `cluster_agents` and `pipeline_schedules` below a project, and on `variables` below a group. These
   paths return CI variables, trigger tokens, signing files and agent tokens. The `glab` commands for CI variables,
   schedules and cluster agents do not work in the sandbox.
-- **A person approves and merges.** A write on `merge_requests/<iid>/approve`, `unapprove`, `merge` and
-  `reset_approvals` and on `merge_trains` is refused. So `glab mr approve`, `glab mr merge` and auto-merge (an arg of
-  the merge path) do not work in the sandbox. Create, update, close and notes stay open.
-
-  A note or an MR description can carry the quick actions `/approve`, `/merge` and `/unapprove`, and GraphQL has
-  `mergeRequestAccept`, `mergeRequestSetAutoMerge` and `mergeRequestApprove`. The deny list cannot see a request
-  body, so it does not stop these. A write straight to the target branch (`git push`, or the commits API of the
-  token) needs no merge at all. The lock is GitLab: protect the target branch so the token's role cannot merge into
-  it or push to it (Developer with "Allowed to merge: Maintainers"), require approvals, and turn on "Prevent approval
-  by the author".
+- **Approve and merge are not blocked.** The deny list guards the settings that lock merges: `protected_branches`,
+  `protected_tags`, `push_rule`, `approval_rules`, `approvals` and `approval_settings` of a project. A token with the
+  Maintainer role cannot weaken them from the VM. It does not stop an approve or a merge. See "Before the first task:
+  GitLab settings".
 - **A path with a denied name.** A write by path is refused on a project, group, branch or file whose path has a
   segment named like a denied name: `hooks`, `members`, `fork`, `share`, `services`, `integrations`, `invitations`,
   `approvals`, `push_rule`, and so on. For the five names above, a read is refused too: for example the file

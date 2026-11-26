@@ -101,20 +101,14 @@ capabilities:
               - "/api/v4/projects.*"
               - "/api/v4/projects/*"                      # the settings of a project by id, and its removal
               - "/api/v4/projects/*/*"                    # the same for a project of one group, by its path
-              # Access, credentials, merge governance, and the ways out of the project: grants, the CI job tokens of
-              # other projects (job_token_scope), approval and push rules, events and mirrors to other hosts. A branch
-              # or tag name can hold a slash, hence /** below each name.
-              - "/api/v4/projects/**/{fork,members,invitations,share,hooks,deploy_keys,deploy_tokens,access_tokens,protected_branches,protected_tags,remote_mirrors,integrations,services,job_token_scope,approval_rules,approvals,push_rule}"
-              - "/api/v4/projects/**/{fork,members,invitations,share,hooks,deploy_keys,deploy_tokens,access_tokens,protected_branches,protected_tags,remote_mirrors,integrations,services,job_token_scope,approval_rules,approvals,push_rule}.*"
-              - "/api/v4/projects/**/{fork,members,invitations,share,hooks,deploy_keys,deploy_tokens,access_tokens,protected_branches,protected_tags,remote_mirrors,integrations,services,job_token_scope,approval_rules,approvals,push_rule}/**"
-              # A person approves and merges outside the VM: the agent opens merge requests and answers comments.
-              - "/api/v4/projects/**/merge_requests/*/{approve,unapprove,merge,reset_approvals}"
-              - "/api/v4/projects/**/merge_requests/*/{approve,unapprove,merge,reset_approvals}.*"
-              - "/api/v4/projects/**/merge_requests/*/{approve,unapprove,merge,reset_approvals}/**"
-              # A merge train merges the requests that it holds.
-              - "/api/v4/projects/**/merge_trains"
-              - "/api/v4/projects/**/merge_trains.*"
-              - "/api/v4/projects/**/merge_trains/**"
+              # Access, credentials, the settings that lock merges, and the ways out of the project: grants, the CI job
+              # tokens of other projects (job_token_scope), events and mirrors to other hosts. The lock is
+              # protected_branches, protected_tags, push_rule, approval_rules, approvals and approval_settings: a token
+              # with Maintainer rights cannot weaken them from the VM. Approve and merge are not denied: GitLab
+              # settings decide who may merge. A branch or tag name can hold a slash, hence /** below each name.
+              - "/api/v4/projects/**/{fork,members,invitations,share,hooks,deploy_keys,deploy_tokens,access_tokens,protected_branches,protected_tags,remote_mirrors,integrations,services,job_token_scope,approval_rules,approvals,approval_settings,push_rule}"
+              - "/api/v4/projects/**/{fork,members,invitations,share,hooks,deploy_keys,deploy_tokens,access_tokens,protected_branches,protected_tags,remote_mirrors,integrations,services,job_token_scope,approval_rules,approvals,approval_settings,push_rule}.*"
+              - "/api/v4/projects/**/{fork,members,invitations,share,hooks,deploy_keys,deploy_tokens,access_tokens,protected_branches,protected_tags,remote_mirrors,integrations,services,job_token_scope,approval_rules,approvals,approval_settings,push_rule}/**"
               # emails: a new email address of the account is a way into it from outside the VM.
               - "/api/v4/user/{keys,gpg_keys,personal_access_tokens,runners,emails}"
               - "/api/v4/user/{keys,gpg_keys,personal_access_tokens,runners,emails}.*"
@@ -148,7 +142,8 @@ capabilities:
         - git reaches it over SSH only. A clone URL is `git@${{ kit.args.host }}:<group>/<repo>.git`.
         - Use `glab` for merge requests and comments. Open merge requests and answer comments. A person approves and
           merges outside the sandbox: never approve or merge, also not with a quick action such as `/merge` or
-          `/approve` in a note or a description, and never set auto-merge.
+          `/approve` in a note or a description, and never set auto-merge. This is guidance, not a lock: the sandbox
+          does not block these calls, so keep to it.
         - For writes, name the project by its encoded path (`group%2Fproject`), not its numeric id; a write by numeric
           id can be refused.
         - `GITLAB_TOKEN` is a placeholder: the sbx proxy adds the real token outside the VM. Never print it, and

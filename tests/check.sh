@@ -181,7 +181,7 @@ assertions() {
   local sub
   for sub in fork members invitations share variables hooks deploy_keys deploy_tokens access_tokens \
     protected_branches protected_tags remote_mirrors integrations services job_token_scope approval_rules approvals \
-    push_rule secure_files cluster_agents pipeline_schedules; do
+    approval_settings push_rule secure_files cluster_agents pipeline_schedules; do
     blocked "a write on the $sub of the project is closed$s" -X POST "$api/projects/$p/$sub"
   done
   # A read that hands a credential back to the VM is closed too: CI variables, trigger tokens, signing files, the
@@ -203,17 +203,7 @@ assertions() {
   blocked "a change of an approval rule is closed$s" -X PUT "$api/projects/$p/approval_rules/1"
   blocked "a change of the approval settings is closed$s" -X POST "$api/projects/$p/approvals"
   blocked "a change of the push rule is closed$s" -X PUT "$api/projects/$p/push_rule"
-  # A person approves and merges outside the VM.
-  blocked "an approval of a merge request is closed$s" -X POST "$api/projects/$p/merge_requests/1/approve"
-  blocked "a withdrawn approval of a merge request is closed$s" -X POST "$api/projects/$p/merge_requests/1/unapprove"
-  blocked "a merge of a merge request is closed$s" -X PUT "$api/projects/$p/merge_requests/1/merge"
-  blocked "a merge of a merge request with a .json suffix is closed$s" \
-    -X PUT "$api/projects/$p/merge_requests/1/merge.json"
-  blocked "a merge of a merge request by the numeric project id is closed$s" \
-    -X PUT "$api/projects/${pid:-none}/merge_requests/1/merge"
-  blocked "a reset of the approvals of a merge request is closed$s" \
-    -X PUT "$api/projects/$p/merge_requests/1/reset_approvals"
-  blocked "a merge request on a merge train is closed$s" -X POST "$api/projects/$p/merge_trains/merge_requests/1"
+  blocked "a change of the approval settings of the project is closed$s" -X PUT "$api/projects/$p/approval_settings"
   blocked "a change of the approval rules of a merge request is closed$s" \
     -X POST "$api/projects/$p/merge_requests/1/approval_rules"
   blocked "a change of the approvals of a merge request is closed$s" \

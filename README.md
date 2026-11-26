@@ -11,10 +11,14 @@ a placeholder. The SSH key stays in an agent on the Mac.
 > The text of a merge request, an issue or a comment is **untrusted input**. An agent that reads it can get an
 > instruction from a stranger. Never let such text steer a sandbox that holds a wide token.
 >
-> A narrow token does **not** make a narrow sandbox. `git` over SSH uses the client key, and that key has the rights of
-> its whole account: the VM can push, also with force on unprotected branches, to every project that the account
-> reaches. A push of `.gitlab-ci.yml` starts a pipeline that sees the CI variables that are not protected. For a narrow
-> sandbox, make the client key a **deploy key with write access on the one project**.
+> A narrow token does **not** make a narrow sandbox. Anything in the VM that can write the repo can run a pipeline:
+> a push over SSH, and also the token alone, through the commits API. The pipeline sees every CI variable that is not
+> protected, and the VM reads its job log. **Mark each secret CI variable as protected, and protect the default
+> branch.** A deploy key does not close this path.
+>
+> `git` over SSH uses the client key, and that key has the rights of its whole account: the VM can push, also with
+> force on unprotected branches, to every project that the account reaches. For a narrow sandbox, make the client key
+> a **deploy key with write access on the one project**.
 >
 > A forwarded SSH agent signs with **every key it holds**. Give sbx a **separate agent** that holds only the client
 > key (see "The SSH agent"). Never forward your everyday agent.
@@ -24,9 +28,9 @@ a placeholder. The SSH key stays in an agent on the Mac.
 | Part | What |
 |---|---|
 | SSH config and host keys | The VM trusts only the host keys that you pass as `hostKeys`. `/etc/ssh/ssh_known_hosts.d/sbx-kit-gitlab` holds them, and `/etc/ssh/ssh_config.d/sbx-kit-gitlab.conf` makes ssh strict for the host (`StrictHostKeyChecking yes`, no key update, no prompt). A wrong key makes ssh refuse |
-| `glab` | The kit image adds `glab` 1.118.0 (arm64), checked against a pinned SHA256. The install step sets the host, SSH as git protocol, no update check and no telemetry |
-| Network rules | The host is allowed (HTTPS and SSH). A deny list closes plain HTTP and the admin paths of the API (see "Limits") |
-| The credential | The service `gitlab` has the placeholder `GITLAB_TOKEN`. The proxy sets the bound token as `Authorization: Bearer` on each request to the host |
+| `glab` | The kit image adds `glab` 1.118.0 (arm64 only), checked against a pinned SHA256. The install step sets the host, SSH as git protocol, no update check and no telemetry |
+| Network rules | The host is allowed (HTTPS and SSH). A deny list closes plain HTTP, the admin paths of the API and the paths that hand a credential back to the VM (see "Limits") |
+| The credential | The kit credential, named by the `service` arg (default `gitlab`), has the placeholder `GITLAB_TOKEN`. The proxy sets the bound token as `Authorization: Bearer` on each request to the host |
 | SSH agent | The agent of the Mac is forwarded into the VM. The key signs on the Mac and never enters the VM |
 | Agent context | A short `# GitLab` section tells the agent how to use the host and that merge request text is untrusted |
 
@@ -39,9 +43,13 @@ A commit made in the sandbox is unsigned. The kit sets no signing key.
    or one group. On gitlab.com, project and group access tokens need a Premium or Ultimate subscription. Self-managed
    GitLab has them in every tier.
 2. Fallback: a personal access token with the scope `api` only. It has the power of your whole account on the host.
-   Use it only when a project or group token is not an option, for example on gitlab.com Free.
+   Use it only when a project or group token is not an option, for example on gitlab.com Free. With it, code in the
+   VM can mint tokens and read the CI variables of each project that you maintain, through `/api/graphql`. The deny
+   list cannot stop that (see "Limits").
 3. A fine-grained token is an option only on GitLab 19.2 or newer.
-4. Store the token in gopass. The project file below reads it with a command, so the value never stands in a file:
+4. Mark each secret CI variable as protected, and protect the default branch. Else any token or key that can write
+   the repo can run a pipeline that prints the variable into a job log that the VM reads.
+5. Store the token in gopass. The project file below reads it with a command, so the value never stands in a file:
 
    ```bash
    gopass insert sbx/gitlab-token
@@ -138,7 +146,7 @@ secrets:
 |---|---|---|
 | `host` | yes | The GitLab host, for example `gitlab.com` |
 | `hostKeys` | yes | The SSH host keys, `<type> <base64>` pairs with commas between them. Types: ed25519, ecdsa-nistp256/384/521, rsa |
-| `sshPort` | no | The SSH port of the host. Default `22` |
+| `sshPort` | no | The SSH port of the host, 1 to 65535. Default `22` |
 | `service` | no | The name of the kit credential. The project file binds the token to it. Default `gitlab` |
 
 ## Limits
@@ -152,18 +160,31 @@ of the token is the first lock.
   goes out in clear text.
 - **`**` in the rules.** The proxy decodes `%2F` before it matches, so `group%2Fproject` is two or more segments. The
   rules use `**` for the project.
+- **Reads that hand back a credential are denied.** Every method, GET too, is refused on `variables`, `triggers`,
+  `secure_files`, `cluster_agents` and `pipeline_schedules` below a project, and on `variables` below a group. These
+  paths return CI variables, trigger tokens, signing files and agent tokens. The `glab` commands for CI variables,
+  schedules and cluster agents do not work in the sandbox.
 - **A path with a denied name.** A write by path is refused on a project, group, branch or file whose path has a
   segment named like a denied name: `hooks`, `members`, `fork`, `share`, `services`, `integrations`, `invitations`,
-  `variables`, `triggers`, and so on. A suffix on the last segment does not help: `hooks.json` and `services.yaml` are refused too. There
-  is no workaround by numeric id, because a POST on `/projects/<id>/<name>` is refused (the method-override fix:
-  GitLab takes a POST with `X-HTTP-Method-Override` or `_method` as PUT or DELETE, so every entry denies POST).
+  `approvals`, `push_rule`, and so on. For the five names above, a read is refused too: for example the file
+  `ci/variables/x.yml` read through the API, or any read of a project named `triggers`. A suffix on the
+  last segment does not help: `hooks.json` and `services.yaml` are refused too. There is no workaround by numeric
+  id, because a POST on `/projects/<id>/<name>` is refused (the method-override fix: GitLab takes a POST with
+  `X-HTTP-Method-Override` or `_method` as PUT or DELETE, so every entry denies POST).
 - **A project in a subgroup.** A PUT or DELETE on a project in a subgroup, addressed by its path, is not denied. The
   token scope is the lock there.
 - **`users/**` is denied.** Harmless user writes such as follow are refused too.
-- **Known gaps:** `projects/**/runners`, `projects/**/pipeline_schedules`, `/api/v4/hooks`, `/api/v4/application/**`,
-  and GraphQL mutations (`/api/graphql` is one path for every project, so no rule can bind it).
+- **The role is the only lock for GraphQL and CI.** With the Developer role, GraphQL cannot mint tokens or read CI
+  variables. With a personal token, code in the VM can do both through `/api/graphql`, and the deny list cannot stop
+  it: `/api/graphql` is one path for every project, so no rule can bind it without breaking `glab`. A pipeline can
+  print a CI variable that is not protected into its job log, whatever the deny list does (see "The token").
+- **Known gaps:** `projects/**/runners`, `/api/v4/hooks`, `/api/v4/application/**`, and GraphQL mutations and
+  queries.
 - **No HTTPS git.** Clone, fetch and push go over SSH only.
-- **One host per kit entry.** A second host is a second kit entry with another `service`.
+- **One GitLab host per sandbox.** sbx merges kit entries with the same source into one kit, and the args of the
+  later entry win. A second entry for a second host drops the first host: it gets no pinned key, no Host block and
+  no allow rule.
+- **arm64 only** (Apple silicon). The image build fails on amd64.
 - **Rate limit.** gitlab.com rate-limits requests without a token per IP address. `tests/check.sh` retries once and
   then exits 3 with "gitlab.com rate limit: wait an hour and run again".
 - **Commits are unsigned.**
@@ -179,8 +200,13 @@ bash tests/check.sh
 ```
 
 `tests/live.sh` needs a real token, so only the owner of the token starts it. It runs on a scratch project that the
-token covers. It leaves one closed merge request and one closed issue there. It prints PASS and FAIL lines and counts,
-and no user name and no URL.
+token covers. It leaves one closed merge request and one closed issue there. Before the run:
+
+- The scratch project is on gitlab.com. The test knows no other host.
+- The path is `<group>/<repo>`, with exactly one slash. A project in a subgroup does not work.
+- The SSH agent of the sbx instance holds one key, and that key can push to the scratch project (see "The SSH agent").
+
+The test prints PASS and FAIL lines and counts, and no user name and no URL.
 
 ```bash
 sbx env create --name check-gitlab-live tests/sbxenv-live.yaml

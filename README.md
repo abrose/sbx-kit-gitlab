@@ -145,7 +145,7 @@ schemaVersion: "1"
 agent: sbx-kit-claude
 kits:
   - docker.io/docker/sbx-kit-claude:latest
-  - source: git+https://github.com/abrose/sbx-kit-gitlab.git#ref=<sha of the commit>
+  - source: git+https://github.com/abrose/sbx-kit-gitlab.git   # newest commit of main; add #ref=<sha> to keep one
     args:
       host: <host>                      # for example gitlab.com
       hostKeys: >-

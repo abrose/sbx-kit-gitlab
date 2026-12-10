@@ -142,9 +142,9 @@ The file of the sbx environment. `quillmart` is a sample name.
 
 ```yaml
 schemaVersion: "1"
-agent: sbx-kit-claude
+agent: claude
 kits:
-  - docker.io/docker/sbx-kit-claude:latest
+  - docker.io/sbx/claude:latest
   - source: git+https://github.com/abrose/sbx-kit-gitlab.git   # newest commit of main; add #ref=<sha> to keep one
     args:
       host: <host>                      # for example gitlab.com

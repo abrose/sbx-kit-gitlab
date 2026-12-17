@@ -66,6 +66,11 @@ for bad in short -abcdefgh "a'bcdefgh" 'a b c d e f'; do
   t "refuses the placeholder '$bad'" refused
 done
 
+for bad in '' https://gitlab.example.com gitlab.example.com/ -gitlab.example.com 'gitlab example.com'; do
+  run SBX_SANDBOX_NAME=t1 "$script" "$bad" sbx-cs-abcdefgh printf glpat-fake-value
+  t "refuses the host '$bad'" refused
+done
+
 run SBX_SANDBOX_NAME=t1 "$script" gitlab.example.com sbx-cs-abcdefgh
 t "needs a token command" refused
 

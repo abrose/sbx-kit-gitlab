@@ -65,7 +65,8 @@ Set `KEEP=1` to leave the sandboxes and the workspace for a look after a failure
 
 `tests/host.sh` runs `host/gitlab-secret` with a stub `sbx` and fake token commands. It checks the exact
 `sbx secret set-custom` call, the byte count of the value (one trailing newline stripped), a failing token command
-(exit 11), an empty value, a missing `SBX_SANDBOX_NAME`, bad placeholders, a missing token command, two runs, and that
+(exit 11), an empty value, a missing `SBX_SANDBOX_NAME`, bad placeholders, bad hosts (a scheme, a path, a space), a missing
+token command, two runs, and that
 no output holds the value.
 
 ```bash

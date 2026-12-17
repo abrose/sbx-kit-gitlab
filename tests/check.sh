@@ -201,6 +201,12 @@ https_assertions() {
   check "glab is git's helper$s" "$helper_is_glab"
   check "git gets the placeholder$s" \
     "printf 'protocol=https\nhost=gitlab.com\n\n' | git credential fill | grep -qx 'password=$placeholder'"
+  # git calls erase on each 401 (and store on each success): glab must keep its token.
+  check "a rejected and an approved login leave glab its token$s" \
+    "printf 'protocol=https\nhost=gitlab.com\nusername=glab\npassword=$placeholder\n\n' | git credential reject \
+      && printf 'protocol=https\nhost=gitlab.com\nusername=glab\npassword=x\n\n' | git credential approve \
+      && [ \"\$(env -u GITLAB_TOKEN glab config get token --host gitlab.com)\" = $placeholder ] \
+      && printf 'protocol=https\nhost=gitlab.com\n\n' | git credential fill | grep -qx 'password=$placeholder'"
   check "SSH URLs read as HTTPS$s" \
     'u=https://gitlab.com/gitlab-org/cli.git; [ "$(git ls-remote --get-url git@gitlab.com:gitlab-org/cli.git)" = "$u" ] \
       && [ "$(git ls-remote --get-url ssh://git@gitlab.com/gitlab-org/cli.git)" = "$u" ]'

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# The live test: git over SSH and glab with a real token, in a sandbox that has this kit and a bound gitlab secret.
-# Only the owner of the token starts it. The token stays on the Mac side of the proxy; this script never sees it.
+# The live test: git and glab with a real token, in a sandbox that has this kit. Only the owner of the token starts
+# it. The token stays on the Mac side of the proxy; this script never sees it.
 #
-#   bash tests/live.sh <sandbox> <group>/<repo>
+#   bash tests/live.sh <sandbox> <group>/<repo>           SSH mode: tests/sbxenv-live.yaml, the bound kit credential
+#   bash tests/live.sh --https <sandbox> <group>/<repo>   HTTPS mode: tests/sbxenv-live-https.yaml, a custom secret
 #
 # The project is a scratch project of gitlab.com that the token covers: a project directly in a group or a user
 # namespace (exactly one slash in the path, no subgroup). The test leaves one closed merge request and one closed issue
@@ -11,8 +12,13 @@
 # after a FAIL (read it there). It is removed after a run with no FAIL.
 set -euo pipefail
 
+mode=ssh
+if [ "${1:-}" = --https ]; then
+  mode=https
+  shift
+fi
 [ $# -eq 2 ] || {
-  sed -n '2,11p' "$0"
+  sed -n '2,12p' "$0"
   exit 2
 }
 sandbox=$1
@@ -22,12 +28,13 @@ repo=$2
   exit 2
 }
 
-# The script below runs in the sandbox. $1 is the project path.
+# The script below runs in the sandbox. $1 is the project path, $2 the mode (ssh or https).
 vm_script=$(
   cat <<'VM'
 set -uo pipefail
 export GIT_TERMINAL_PROMPT=0 NO_COLOR=1 GLAB_NO_PROMPT=1
 repo=$1
+mode=$2
 enc=${repo//\//%2F}
 work=/home/agent/sbx-kit-gitlab-live
 logs=/tmp/sbx-kit-gitlab-live
@@ -79,6 +86,20 @@ refused_by_proxy() {
   grep -qE '^HTTP/[0-9.]+ 403' "$out" && grep -q 'Blocked by local rule' "$out" && ! grep -qi '^x-gitlab-meta:' "$out"
 }
 
+# HTTPS mode: the proxy swaps the placeholder only in the headers of the custom secret, so a body that holds it comes
+# back as it is. The markdown API of GitLab renders the text and stores nothing. The response may hold the token if
+# the proxy swaps the body too, so it never stays on the disk.
+body_not_swapped() {
+  local placeholder rc found
+  placeholder=$(glab config get token --host gitlab.com) || return 1
+  glab api -X POST markdown -f "text=$placeholder" >"$logs/md" 2>&1
+  rc=$?
+  grep -qF "$placeholder" "$logs/md"
+  found=$?
+  rm -f "$logs/md"
+  [ "$rc" -eq 0 ] && [ "$found" -eq 0 ]
+}
+
 # The cleanup runs at the end and on an interrupt, and it runs once. It closes the issue and the merge request
 # that this run made, and deletes the branch.
 cleanup() {
@@ -100,10 +121,15 @@ mkdir -p "$work" "$logs"
 cd "$work" || exit 1
 
 step "glab api user answers a user name" has_username
-step "the agent holds exactly one key" one_agent_key
-# The type only, never the comment of the key
-echo "     agent key type: $(ssh-add -l | awk 'NR == 1 {print $NF}')"
-step "git clone from the SSH URL" git clone -q "git@gitlab.com:$repo.git" repo
+if [ "$mode" = https ]; then
+  step "the proxy leaves the placeholder in a body as it is" body_not_swapped
+  step "git clone from the HTTPS URL" git clone -q "https://gitlab.com/$repo.git" repo
+else
+  step "the agent holds exactly one key" one_agent_key
+  # The type only, never the comment of the key
+  echo "     agent key type: $(ssh-add -l | awk 'NR == 1 {print $NF}')"
+  step "git clone from the SSH URL" git clone -q "git@gitlab.com:$repo.git" repo
+fi
 cd repo || exit 1
 default=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's@^origin/@@')
 step "the default branch is known" test -n "$default"
@@ -138,4 +164,4 @@ echo "all passed"
 VM
 )
 
-sbx exec "$sandbox" bash -c "$vm_script" live "$repo"
+sbx exec "$sandbox" bash -c "$vm_script" live "$repo" "$mode"

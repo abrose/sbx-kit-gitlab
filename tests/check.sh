@@ -209,7 +209,8 @@ https_assertions() {
       && printf 'protocol=https\nhost=gitlab.com\n\n' | git credential fill | grep -qx 'password=$placeholder'"
   check "SSH URLs read as HTTPS$s" \
     'u=https://gitlab.com/gitlab-org/cli.git; [ "$(git ls-remote --get-url git@gitlab.com:gitlab-org/cli.git)" = "$u" ] \
-      && [ "$(git ls-remote --get-url ssh://git@gitlab.com/gitlab-org/cli.git)" = "$u" ]'
+      && [ "$(git ls-remote --get-url ssh://git@gitlab.com/gitlab-org/cli.git)" = "$u" ] \
+      && [ "$(git ls-remote --get-url ssh://git@gitlab.com:22/gitlab-org/cli.git)" = "$u" ]'
   check "a public clone over HTTPS works$s" \
     'timeout 60 git ls-remote --heads https://gitlab.com/gitlab-org/cli.git >/dev/null'
   check "a clone URL in SSH form works over HTTPS$s" \

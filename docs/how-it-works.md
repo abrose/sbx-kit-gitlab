@@ -11,7 +11,7 @@ neither, the create fails.
 | SSH agent | SSH | The agent of the Mac is forwarded into the VM. The key signs on the Mac and never enters the VM |
 | The kit credential | SSH | The kit credential, named by the `service` arg (default `gitlab`), has the env var `SBX_GITLAB_TOKEN`. The proxy sets the bound token as `Authorization: Bearer` on each request to the host |
 | git's credential helper | HTTPS | The system git config names `!glab auth git-credential` as the helper for `https://<host>`, after an empty entry that drops broader helpers. glab hands git the placeholder as the password |
-| URL rewrite | HTTPS, no `hostKeys` | `url.https://<host>/.insteadOf` turns `git@<host>:` and `ssh://git@<host>/` (and the form with the SSH port) into HTTPS |
+| URL rewrite | HTTPS, no `hostKeys` | `url.https://<host>/.insteadOf` turns `git@<host>:` and `ssh://git@<host>/` (and the forms with port 22 and with the SSH port) into HTTPS |
 | The custom secret | HTTPS | `host/gitlab-secret` on the Mac sets one custom secret for the sandbox. The proxy swaps the placeholder for the token in the headers `PRIVATE-TOKEN` and `Authorization`, also inside a Basic login |
 | `glab` | both | The kit image adds `glab` 1.140.0 (arm64 only), checked against a pinned SHA256. The install step sets the host, the git protocol of the mode, no update check and no telemetry. glab's token in its config is the placeholder, or `proxy-managed` in SSH mode alone |
 | Network rules | both | The host is allowed (HTTPS and SSH). A deny list closes plain HTTP, the admin paths of the API and the paths that hand a credential back to the VM (see [security.md](security.md)) |

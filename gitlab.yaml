@@ -3,7 +3,7 @@ schemaVersion: "3"
 displayName: GitLab
 description: git over SSH or HTTPS and glab for one GitLab host, with the token on the Mac side of the sbx proxy. Of use for clones, pushes, merge requests and comments on that host
 kind: mixin
-version: "0.2.0"
+version: "0.2.1"
 
 args:
   host:
@@ -76,6 +76,7 @@ capabilities:
             if [ -z "$keys" ]; then
               git config --system --add "$rewrite" "git@$host:"
               git config --system --add "$rewrite" "ssh://git@$host/"
+              git config --system --add "$rewrite" "ssh://git@$host:22/"
               if [ "$port" != 22 ]; then git config --system --add "$rewrite" "ssh://git@$host:$port/"; fi
             fi
           user: "0"

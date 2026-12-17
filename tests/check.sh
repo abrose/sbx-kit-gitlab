@@ -129,9 +129,11 @@ no_other_blocked_host() {
     echo "the log of this run has no request to gitlab.com:443 that a rule of the kit denied"
     return 1
   }
+  # _http._tcp.gateway.docker.internal: a DNS lookup of the sbx gateway itself, in every create since the agent
+  # kit of 2026-12-17; it is not a request of this kit.
   hosts=$(jq -r --arg started "$started" '.blocked[]? | select(.last_seen >= $started) | .host' <<<"$policy" |
     sort -u |
-    grep -vxE '(deb\.debian\.org|dhi\.io):80|gitlab\.com\.?(:443|:80)?|gitlab\.com\.[a-z0-9.-]+\.internal' || true)
+    grep -vxE '(deb\.debian\.org|dhi\.io):80|gitlab\.com\.?(:443|:80)?|gitlab\.com\.[a-z0-9.-]+\.internal|_http\._tcp\.gateway\.docker\.internal' || true)
   [ -z "$hosts" ] || {
     echo "blocked:"
     echo "$hosts"
@@ -141,7 +143,11 @@ no_other_blocked_host() {
 
 assertions() {
   local s=$1 pid
-  check "glab is the pinned version$s" 'glab version | grep -qF 1.118.0'
+  check "glab is the pinned version$s" 'glab version | grep -qF 1.140.0'
+  # glab reads its token from its config: GITLAB_TOKEN would win over it, and an unbound kit credential still sets
+  # its env var to proxy-managed. In SSH mode the proxy sets the Bearer header, so the token is a fixed word.
+  check "glab has a token for the host, not a real one$s" \
+    '[ "$(env -u GITLAB_TOKEN glab config get token --host gitlab.com)" = proxy-managed ]'
   check "glab is set up for the host, over SSH, with no update check and no telemetry$s" \
     '[ "$(glab config get host)" = gitlab.com ] && [ "$(glab config get git_protocol --host gitlab.com)" = ssh ] \
       && [ "$(glab config get check_update)" = false ] && [ "$(glab config get telemetry)" = false ]'
@@ -162,8 +168,9 @@ assertions() {
   check "glab with no token fails fast$s" \
     'timeout 20 glab api user >/tmp/o 2>&1; rc=$?; [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && grep -q 401 /tmp/o'
   check "the placeholder is not a token$s" \
-    'echo "GITLAB_TOKEN set: $([ -n "${GITLAB_TOKEN:-}" ] && echo yes || echo no)"; \
-      case "${GITLAB_TOKEN:-}" in glpat-*) false ;; *) true ;; esac'
+    'echo "SBX_GITLAB_TOKEN set: $([ -n "${SBX_GITLAB_TOKEN:-}" ] && echo yes || echo no)"; \
+      case "${SBX_GITLAB_TOKEN:-}" in glpat-*) false ;; *) true ;; esac'
+  check "GITLAB_TOKEN is not set, so glab reads its config$s" '[ -z "${GITLAB_TOKEN:-}" ]'
   check "the agent context of the kit is there$s" 'grep -qsx "# GitLab" "$HOME"/.claude/kits-agent-context/*.md'
 
   pid=$(sbx exec "$current" sh -c "curl -sS -m 20 $api/projects/$p | jq -r .id" 2>>"$log" || true)

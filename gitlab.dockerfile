@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
 FROM debian:trixie-slim AS build
-# glab from its gitlab.com release. GLAB_SHA256 is the line of glab_1.118.0_linux_arm64.tar.gz in the release's
-# checksums.txt: https://gitlab.com/gitlab-org/cli/-/releases/v1.118.0/downloads/checksums.txt
+# glab from its gitlab.com release. GLAB_SHA256 is the line of glab_1.140.0_linux_arm64.tar.gz in the release's
+# checksums.txt: https://gitlab.com/gitlab-org/cli/-/releases/v1.140.0/downloads/checksums.txt
 # BuildKit checks the download against it (ADD --checksum), and sha256sum checks it again in the build stage.
-ARG GLAB_VERSION=1.118.0
-ARG GLAB_SHA256=0f6171766dd7f8246b7ce85bab18bd99d57ce2538e0ec9121c48fe004308eac4
+ARG GLAB_VERSION=1.140.0
+ARG GLAB_SHA256=1ba946e3599f9a32ffde4726c11aa9a24e7640ae80c6933a03e754e5600767b5
 ARG TARGETARCH
 RUN test "$TARGETARCH" = arm64 || { \
   echo "gitlab.dockerfile has the checksum of the arm64 build of glab only, not of $TARGETARCH" >&2; exit 1; }

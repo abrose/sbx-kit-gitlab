@@ -6,16 +6,24 @@ the reasons for each rule.
 
 ## What a sandbox can reach
 
-- The proxy gives every process in the VM the full scope of the token on the host. No header is needed. Code in the
-  VM can call the API without `glab`.
+- The proxy gives every process in the VM the full scope of the token on the host. In SSH mode no header is needed.
+  In HTTPS mode the token reaches every HTTPS request to the host that carries the placeholder in `PRIVATE-TOKEN` or
+  `Authorization`. The placeholder is in glab's config, so it is no secret. Code in the VM can call the API without
+  `glab`.
+- In HTTPS mode the push power is the token's: git pushes with it, to every project that the token reaches. The
+  scope `write_repository` adds that power; a project or group token keeps it to one project or one group.
+- The proxy swaps the placeholder in those two headers only. `tests/live.sh --https` checks that a request body with
+  the placeholder comes back as it is, so an agent cannot read the token back through a note.
+- The deny list applies in both modes. It acts on the API paths, not on git's paths.
 - A narrow token does **not** make a narrow sandbox. Anything in the VM that can write the repo can run a pipeline: a
-  push over SSH, and also the token alone, through the commits API. The pipeline sees every CI variable that is not
+  push over SSH or HTTPS, and also the token alone, through the commits API. The pipeline sees every CI variable that is not
   protected, and the VM reads its job log. Mark each secret CI variable as protected, and protect the default branch.
   A deploy key does not close this path.
-- `git` over SSH uses the client key, and that key has the rights of its whole account. The VM can push, also with
+- SSH mode: `git` over SSH uses the client key, and that key has the rights of its whole account. The VM can push, also with
   force on unprotected branches, to every project that the account reaches. For a narrow sandbox, make the client key
   a deploy key with write access on the one project.
-- A forwarded SSH agent signs with every key it holds. Give sbx a separate agent that holds only the client key.
+- SSH mode: a forwarded SSH agent signs with every key it holds. Give sbx a separate agent that holds only the
+  client key.
 - The text of a merge request, an issue or a comment is untrusted input. An agent that reads it can get an instruction
   from a stranger.
 

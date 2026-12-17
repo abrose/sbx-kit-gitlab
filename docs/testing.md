@@ -1,12 +1,19 @@
 # Testing
 
-The kit has two test scripts. One needs no token. The other needs a real token and a scratch project.
+The kit has three test scripts. Two need no token. The live test needs a real token and a scratch project.
 
 ## `tests/check.sh` - no token
 
-`tests/check.sh` creates the sandboxes `check-gitlab` and `check-gitlab-badkey` on the base image [`sbx-stack-base`](https://github.com/abrose/sbx-stack-base),
-asserts the rules, the SSH config and the host keys, and removes both. It reads public projects of gitlab.com only. It
-binds no credential. `tests/sbxenv.yaml` is its project file and holds the three published host keys of gitlab.com.
+`tests/check.sh` creates sandboxes on the base image [`sbx-stack-base`](https://github.com/abrose/sbx-stack-base),
+asserts the rules, the SSH config, the host keys and the HTTPS setup, and removes them all. It reads public projects of
+gitlab.com only. It binds no credential and sets no custom secret.
+
+| Sandbox | Project file | Mode |
+|---|---|---|
+| `check-gitlab` | `tests/sbxenv.yaml` (the three published host keys of gitlab.com and a placeholder) | both |
+| `check-gitlab-badkey` | `tests/sbxenv.yaml`, with a key of github.com and no placeholder | SSH only |
+| `check-gitlab-https` | `tests/sbxenv-https.yaml` (a placeholder, no host keys) | HTTPS only |
+| `check-gitlab-none` | `tests/sbxenv-https.yaml`, with no placeholder | neither: the create must fail |
 
 Run `build.sh` in `sbx-stack-base` first. Then run:
 
@@ -20,9 +27,12 @@ Set `KEEP=1` to leave the sandboxes and the workspace for a look after a failure
 
 1. **The arg patterns.** `sbx kit validate` accepts a good host, good host keys and the ports 1, 2222 and 65535. It
    refuses a host with a quote, a space, a leading dash, a semicolon or nothing. It refuses host keys with a quote, a
-   newline, an unknown type or a trailing comma. It refuses the ports `22a`, `0`, `022`, `65536` and `99999`.
-2. **The sandbox setup**, before and after a stop and a start:
+   newline, an unknown type or a trailing comma. It refuses the ports `22a`, `0`, `022`, `65536` and `99999`. It
+   accepts empty host keys with a placeholder, and refuses the placeholders `a'b`, `short`, `-abcdefgh` and
+   `a b c d e f`.
+2. **The sandbox setup** of `check-gitlab`, before and after a stop and a start:
    - `glab` is the pinned version, and is set up for the host over SSH, with no update check and no telemetry.
+   - glab holds the placeholder, glab is git's helper, and SSH URLs stay SSH.
    - The host keys are pinned, and ssh is strict for the host.
    - ssh reaches the host with the pinned key. With no agent key, `git` fails fast with "Permission denied (publickey)".
    - The API of the host answers. `glab` with no token fails fast with 401.
@@ -42,7 +52,25 @@ Set `KEEP=1` to leave the sandboxes and the workspace for a look after a failure
 5. **No other blocked host.** The policy log of the run shows allowed requests to gitlab.com, requests that a rule of
    the kit denied, and no other blocked host.
 6. **A wrong host key.** In `check-gitlab-badkey`, the kit gets a key of github.com. The known-hosts file holds only
-   that key, ssh refuses the host, and the known-hosts files stay unchanged.
+   that key, ssh refuses the host, and the known-hosts files stay unchanged. With no placeholder, glab's token is
+   `proxy-managed` and git has no helper of the kit.
+7. **HTTPS mode.** In `check-gitlab-https`: no SSH files, glab uses https and holds the placeholder, glab is git's
+   helper, `git credential fill` gives the placeholder, SSH URLs read as HTTPS, a public clone works over HTTPS and
+   from an SSH URL, `glab api user` gets 401 (no secret), and the agent context names both URL forms. The deny list
+   and the blocked-host check run there too.
+8. **Neither mode.** The create of `check-gitlab-none` fails with "sbx-kit-gitlab needs hostKeys (SSH) or
+   placeholder (HTTPS)".
+
+## `tests/host.sh` - no token, no sandbox
+
+`tests/host.sh` runs `host/gitlab-secret` with a stub `sbx` and fake token commands. It checks the exact
+`sbx secret set-custom` call, the byte count of the value (one trailing newline stripped), a failing token command
+(exit 11), an empty value, a missing `SBX_SANDBOX_NAME`, bad placeholders, a missing token command, two runs, and that
+no output holds the value.
+
+```bash
+bash tests/host.sh
+```
 
 ### The rate limit and exit 3
 
@@ -57,8 +85,9 @@ So a rate limit never reads as a broken rule.
 
 ## `tests/live.sh` - with a real token
 
-`tests/live.sh` needs a real token, so only the owner of the token starts it. It runs git over SSH and `glab` in a
-sandbox that has this kit and a bound `gitlab` secret. The script never sees the token.
+`tests/live.sh` needs a real token, so only the owner of the token starts it. It runs git and `glab` in a sandbox that
+has this kit: over SSH with a bound `gitlab` secret, or with `--https` over HTTPS with the custom secret. The script
+never sees the token.
 
 It runs on a scratch project that the token covers. It leaves one closed merge request and one closed issue there.
 Before the run:
@@ -89,6 +118,21 @@ Before the run:
    ```bash
    sbx env rm --force --name check-gitlab-live tests/sbxenv-live.yaml
    ```
+
+### HTTPS mode
+
+No SSH agent is needed. The token needs the scopes `api` and `write_repository`. sbx asks to approve the host command
+of `tests/sbxenv-live-https.yaml`, which sets the custom secret.
+
+```bash
+sbx env create --name check-gitlab-live-https tests/sbxenv-live-https.yaml
+bash tests/live.sh --https check-gitlab-live-https <group>/<repo>
+sbx env rm --force --name check-gitlab-live-https tests/sbxenv-live-https.yaml
+```
+
+The steps are the same, with two changes: no agent key step, and the clone is from the HTTPS URL. One step comes in
+before the clone: a request body with the placeholder comes back from GitLab's markdown API as it is, so the proxy
+swaps only the headers.
 
 ### What it covers
 

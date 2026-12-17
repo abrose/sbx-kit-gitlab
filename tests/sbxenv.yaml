@@ -5,6 +5,8 @@ kits:
   - source: ..
     args:
       host: gitlab.com                     # the check needs no token: it reads public projects only
+      # Both modes: SSH with the host keys, and glab as git's helper for HTTPS. No custom secret is set.
+      placeholder: sbx-cs-check-gitlab
       # The published gitlab.com host keys (docs.gitlab.com, "SSH host keys fingerprints"): ed25519, ecdsa, rsa.
       # The folded lines join with one space, so each line break stands between a key type and its key.
       hostKeys: >-

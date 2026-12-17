@@ -1,0 +1,14 @@
+schemaVersion: "1"
+agent: claude
+kits:
+  - docker.io/sbx/claude:latest
+  - source: ..
+    args:
+      host: gitlab.com                     # the check needs no token: it reads public projects only
+      # HTTPS mode: no hostKeys. The check sets no custom secret, so the proxy swaps nothing.
+      placeholder: sbx-cs-check-gitlab
+sandboxOptions:
+  template: sbx-stack-base:1              # the base image, loaded by build.sh in sbx-stack-base
+  pullPolicy: never
+  skills: "off"
+workspace: ./ws

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Creates the sandbox check-gitlab from tests/sbxenv.yaml, asserts with sbx exec, asserts again after a stop and a
-# start, then creates check-gitlab-badkey with a wrong host key and asserts that ssh refuses gitlab.com. It removes
-# both. It needs no token: it reads public projects of gitlab.com only, and binds no credential.
+# Creates the sandbox check-gitlab from tests/sbxenv.yaml (both modes: SSH and the HTTPS helper), asserts with sbx
+# exec, asserts again after a stop and a start, then creates check-gitlab-badkey (SSH only) with a wrong host key and
+# asserts that ssh refuses gitlab.com. It creates check-gitlab-https from tests/sbxenv-https.yaml (HTTPS only) and
+# asserts there, and it asserts that a create with neither mode (check-gitlab-none) fails. It removes all of them.
+# It needs no token: it reads public projects of gitlab.com only, binds no credential and sets no custom secret.
 # Run build.sh in sbx-stack-base first.
 # The single-quoted check commands expand in the sandbox's shell, not here.
 # shellcheck disable=SC2016
@@ -10,7 +12,14 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 name=check-gitlab
 bad=check-gitlab-badkey
+https=check-gitlab-https
+none=check-gitlab-none
 env_file=$repo/tests/sbxenv.yaml
+https_file=$repo/tests/sbxenv-https.yaml
+placeholder=sbx-cs-check-gitlab
+# The two helper entries of the kit, one per line, joined with "|": an empty one, then glab
+helper_is_glab='[ "$(git config --system --get-all credential.https://gitlab.com.helper | tr "\n" "|")" \
+  = "|!glab auth git-credential|" ]'
 ws=$repo/tests/ws
 api=https://gitlab.com/api/v4
 p=gitlab-org%2Fcli # a public project of gitlab.com
@@ -25,6 +34,8 @@ current=$name
 remove_all() {
   sbx env rm --force --no-input --name "$name" "$env_file" >/dev/null 2>&1 || true
   sbx env rm --force --no-input --name "$bad" "$env_file" >/dev/null 2>&1 || true
+  sbx env rm --force --no-input --name "$https" "$https_file" >/dev/null 2>&1 || true
+  sbx env rm --force --no-input --name "$none" "$https_file" >/dev/null 2>&1 || true
   rm -rf "$ws"
 }
 
@@ -102,11 +113,11 @@ blocked() {
       && grep -q '^Blocked by local rule for gitlab\.com\.\{0,1\}:' /tmp/b"
 }
 
-# create <sandbox> <sbx env create arguments...>
+# create <sandbox> <project file> <sbx env create arguments...>
 create() {
-  local sandbox=$1
-  shift
-  if ! sbx env create --force --no-input --name "$sandbox" "$@" "$env_file" >>"$log" 2>&1; then
+  local sandbox=$1 file=$2
+  shift 2
+  if ! sbx env create --force --no-input --name "$sandbox" "$@" "$file" >>"$log" 2>&1; then
     tail -20 "$log"
     echo "FAIL create $sandbox"
     exit 1
@@ -115,9 +126,10 @@ create() {
 
 # The check asks for closed paths of gitlab.com and for its plain HTTP, so the host is in the blocked list. A DNS
 # lookup of gitlab.com is there too, with the search domain of the sandbox. The apt hosts are the base image's.
+# no_other_blocked_host <sandbox>
 no_other_blocked_host() {
   local policy hosts
-  policy=$(sbx policy log "$name" --json --limit 0)
+  policy=$(sbx policy log "$1" --json --limit 0)
   jq -e --arg started "$started" \
     '[.allowed[]? | select(.last_seen >= $started) | .host] | any(test("^gitlab\\.com(:[0-9]+)?$"))' \
     <<<"$policy" >/dev/null || {
@@ -141,16 +153,20 @@ no_other_blocked_host() {
   }
 }
 
+# assertions <suffix>: the sandbox $name, SSH and the HTTPS helper
 assertions() {
-  local s=$1 pid
+  local s=$1
   check "glab is the pinned version$s" 'glab version | grep -qF 1.140.0'
   # glab reads its token from its config: GITLAB_TOKEN would win over it, and an unbound kit credential still sets
-  # its env var to proxy-managed. In SSH mode the proxy sets the Bearer header, so the token is a fixed word.
-  check "glab has a token for the host, not a real one$s" \
-    '[ "$(env -u GITLAB_TOKEN glab config get token --host gitlab.com)" = proxy-managed ]'
+  # its env var to proxy-managed. With a placeholder, the token is the placeholder, which the proxy swaps.
+  check "glab holds the placeholder$s" \
+    "[ \"\$(env -u GITLAB_TOKEN glab config get token --host gitlab.com)\" = $placeholder ]"
   check "glab is set up for the host, over SSH, with no update check and no telemetry$s" \
     '[ "$(glab config get host)" = gitlab.com ] && [ "$(glab config get git_protocol --host gitlab.com)" = ssh ] \
       && [ "$(glab config get check_update)" = false ] && [ "$(glab config get telemetry)" = false ]'
+  check "glab is git's helper$s" "$helper_is_glab"
+  check "with host keys, SSH URLs stay SSH$s" \
+    '[ "$(git ls-remote --get-url git@gitlab.com:gitlab-org/cli.git)" = git@gitlab.com:gitlab-org/cli.git ]'
   check "the host keys are pinned$s" \
     "[ \"\$(wc -l <$known)\" -eq 3 ] && [ \"\$(grep -c '^gitlab\.com ' $known)\" -eq 3 ]"
   check "ssh is strict for the host$s" \
@@ -164,7 +180,6 @@ assertions() {
   check "no agent key fails fast$s" \
     'SSH_AUTH_SOCK= timeout 20 git ls-remote git@gitlab.com:gitlab-org/cli.git >/tmp/o 2>&1; rc=$?; \
       [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && grep -q "Permission denied (publickey)" /tmp/o'
-  reached "the API of the host answers$s" 200 "$api/projects/$p"
   check "glab with no token fails fast$s" \
     'timeout 20 glab api user >/tmp/o 2>&1; rc=$?; [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && grep -q 401 /tmp/o'
   check "the placeholder is not a token$s" \
@@ -172,7 +187,41 @@ assertions() {
       case "${SBX_GITLAB_TOKEN:-}" in glpat-*) false ;; *) true ;; esac'
   check "GITLAB_TOKEN is not set, so glab reads its config$s" '[ -z "${GITLAB_TOKEN:-}" ]'
   check "the agent context of the kit is there$s" 'grep -qsx "# GitLab" "$HOME"/.claude/kits-agent-context/*.md'
+  deny_assertions "$s"
+}
 
+# https_assertions: the sandbox $https, HTTPS only
+https_assertions() {
+  local s=" (HTTPS mode)"
+  check "glab is the pinned version$s" 'glab version | grep -qF 1.140.0'
+  check "no SSH files$s" "[ ! -e $known ] && [ ! -e /etc/ssh/ssh_config.d/sbx-kit-gitlab.conf ]"
+  check "glab uses https$s" '[ "$(glab config get git_protocol --host gitlab.com)" = https ]'
+  check "glab holds the placeholder$s" \
+    "[ \"\$(env -u GITLAB_TOKEN glab config get token --host gitlab.com)\" = $placeholder ]"
+  check "glab is git's helper$s" "$helper_is_glab"
+  check "git gets the placeholder$s" \
+    "printf 'protocol=https\nhost=gitlab.com\n\n' | git credential fill | grep -qx 'password=$placeholder'"
+  check "SSH URLs read as HTTPS$s" \
+    'u=https://gitlab.com/gitlab-org/cli.git; [ "$(git ls-remote --get-url git@gitlab.com:gitlab-org/cli.git)" = "$u" ] \
+      && [ "$(git ls-remote --get-url ssh://git@gitlab.com/gitlab-org/cli.git)" = "$u" ]'
+  check "a public clone over HTTPS works$s" \
+    'timeout 60 git ls-remote --heads https://gitlab.com/gitlab-org/cli.git >/dev/null'
+  check "a clone URL in SSH form works over HTTPS$s" \
+    'timeout 60 git ls-remote --heads git@gitlab.com:gitlab-org/cli.git >/dev/null'
+  # No custom secret is set, so the placeholder goes to GitLab as it is.
+  check "no real login$s" \
+    'timeout 20 glab api user >/tmp/o 2>&1; rc=$?; [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && grep -q 401 /tmp/o'
+  check "GITLAB_TOKEN is not set, so glab reads its config$s" '[ -z "${GITLAB_TOKEN:-}" ]'
+  check "the agent context names both URL forms$s" \
+    'f=$(grep -lsx "# GitLab" "$HOME"/.claude/kits-agent-context/*.md) \
+      && grep -qF "git@gitlab.com:<group>/<repo>.git" "$f" && grep -qF "https://gitlab.com/<group>/<repo>.git" "$f"'
+  deny_assertions "$s"
+}
+
+# deny_assertions <suffix>: the network rules of the kit, in the sandbox $current
+deny_assertions() {
+  local s=$1 pid
+  reached "the API of the host answers$s" 200 "$api/projects/$p"
   pid=$(sbx exec "$current" sh -c "curl -sS -m 20 $api/projects/$p | jq -r .id" 2>>"$log" || true)
   if [[ $pid =~ ^[0-9]+$ ]]; then
     pass "the numeric id of the project is known$s"
@@ -314,30 +363,59 @@ for good_port in 1 2222 65535; do
   mac "the kit takes the SSH port '$good_port'" \
     sbx kit validate "$repo" --kit-arg host=gitlab.com --kit-arg "hostKeys=$good_keys" --kit-arg "sshPort=$good_port"
 done
+mac "the kit takes no host keys with a placeholder" \
+  sbx kit validate "$repo" --kit-arg host=gitlab.com --kit-arg hostKeys= --kit-arg "placeholder=$placeholder"
+for bad_placeholder in "a'b" short -abcdefgh 'a b c d e f'; do
+  mac "the kit refuses the placeholder '$bad_placeholder'" \
+    refuses placeholder --kit-arg host=gitlab.com --kit-arg "placeholder=$bad_placeholder"
+done
+
+# none_fails: a create with neither host keys nor a placeholder fails, and says why
+none_fails() {
+  local out rc=0
+  out=$(sbx env create --force --no-input --name "$none" --kit-arg sbx-kit-gitlab.placeholder= "$https_file" 2>&1) ||
+    rc=$?
+  printf '%s\n' "$out" | tail -20
+  [ "$rc" -ne 0 ] && grep -qF 'sbx-kit-gitlab needs hostKeys (SSH) or placeholder (HTTPS)' <<<"$out"
+}
 
 rm -rf "$ws"
 mkdir -p "$ws"
 
-create "$name"
+create "$name" "$env_file"
 check "the sandbox runs on the base image" 'test -f /usr/local/share/sbx-stack/VERSION'
 assertions ""
 sbx stop "$name" >>"$log" 2>&1
 sbx exec "$name" true >>"$log" 2>&1
 assertions " (after stop and start)"
-mac "the proxy blocked no other host" no_other_blocked_host
+mac "the proxy blocked no other host" no_other_blocked_host "$name"
 
 current=$bad
-create "$bad" --kit-arg "sbx-kit-gitlab.hostKeys=$github_key"
+create "$bad" "$env_file" --kit-arg "sbx-kit-gitlab.hostKeys=$github_key" --kit-arg sbx-kit-gitlab.placeholder=
 check "with a wrong host key, the known-hosts file holds only that key" \
   "[ \"\$(cat $known)\" = 'gitlab.com $github_key' ] && sha256sum $known >/tmp/known.sum"
 check "with a wrong host key, ssh refuses the host" \
   'ssh -T git@gitlab.com >/tmp/ssh 2>&1; grep -q "Host key verification failed" /tmp/ssh'
 check "with a wrong host key, the known-hosts files are unchanged" \
   "sha256sum -c --quiet /tmp/known.sum && ! grep -qs gitlab.com \"\$HOME/.ssh/known_hosts\""
+# SSH only: the proxy sets the bound token as a Bearer header, so glab's token is a fixed word.
+check "with no placeholder, glab has a token for the host, not a real one" \
+  '[ "$(env -u GITLAB_TOKEN glab config get token --host gitlab.com)" = proxy-managed ]'
+check "with no placeholder, git has no helper of the kit" \
+  '! git config --system --get-all credential.https://gitlab.com.helper'
+
+current=$https
+create "$https" "$https_file"
+https_assertions
+mac "the proxy blocked no other host (HTTPS mode)" no_other_blocked_host "$https"
+
+mac "a create with neither host keys nor a placeholder fails with a clear message" none_fails
+sbx env rm --force --no-input --name "$none" "$https_file" >>"$log" 2>&1 || true
 
 if [ -z "${KEEP:-}" ]; then
   remove_all
-  mac "the sandboxes $name and $bad are gone" bash -c "! sbx ls | grep -qE '^($name|$bad) '"
+  mac "the sandboxes $name, $bad, $https and $none are gone" \
+    bash -c "! sbx ls | grep -qE '^($name|$bad|$https|$none) '"
 fi
 
 if [ "$fails" -gt 0 ]; then

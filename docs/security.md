@@ -11,7 +11,8 @@ the reasons for each rule.
   `Authorization`. The placeholder is in glab's config, so it is no secret. Code in the VM can call the API without
   `glab`.
 - In HTTPS mode the push power is the token's: git pushes with it, to every project that the token reaches. The
-  scope `write_repository` adds that power; a project or group token keeps it to one project or one group.
+  scope `api` of a personal token already includes that power. A project or group token gets it only with the scope
+  `write_repository`, and keeps it to one project or one group.
 - The proxy swaps the placeholder in those two headers only. `tests/live.sh --https` checks that a request body with
   the placeholder comes back as it is, so an agent cannot read the token back through a note.
 - The deny list applies in both modes. It acts on the API paths, not on git's paths.

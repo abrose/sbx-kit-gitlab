@@ -60,8 +60,8 @@ A commit made in the sandbox is unsigned. The kit sets no signing key.
    Use it only when a project or group token is not an option, for example on gitlab.com Free. With it, code in the
    VM can mint tokens and read the CI variables of each project that you maintain, through `/api/graphql`. The deny
    list cannot stop that (see [docs/security.md](docs/security.md)).
-3. HTTPS mode: add the scope `write_repository` for git over HTTPS. The live test ran with `api` and
-   `write_repository`.
+3. HTTPS mode: a project or group token needs the scope `write_repository` too, for git over HTTPS. A personal
+   token with `api` already reads and pushes over HTTPS. The live test ran with `api` and `write_repository`.
 4. A fine-grained token is an option only on GitLab 19.2 or newer.
 5. Mark each secret CI variable as protected, and protect the default branch. Else any token or key that can write
    the repo can run a pipeline that prints the variable into a job log that the VM reads.
@@ -214,8 +214,15 @@ lifecycle:
   `sbx secret set-custom --sandbox <sandbox> --host <host> --header PRIVATE-TOKEN --header Authorization
   --placeholder <placeholder> --value-stdin`. The token never stands in a file or in an argument. Call it from a
   local checkout of this repo. sbx asks to approve the host command on each create.
+- The host and the placeholder in the command must equal the kit args `host` and `placeholder`. The script checks
+  their form, not that they match. If they differ, git and `glab` get 401.
+- The script calls a plain `sbx`, and that call must reach the instance of the sandbox. With more than one sbx
+  instance, start the create so that a plain `sbx` reaches the same instance. With the wrapper of sbx-instances, run
+  `sbx env create` in the project file's folder. With `sbx --app-name <instance>`, the script's `sbx` call does not
+  get that argument.
 - With no `hostKeys`, the kit writes no SSH files, and clone URLs in SSH form (`git@<host>:...`,
-  `ssh://git@<host>/...`) go over HTTPS. Use `https://<host>/<group>/<repo>.git` as clone URLs.
+  `ssh://git@<host>/...`, `ssh://git@<host>:22/...` and `ssh://git@<host>:<sshPort>/...`) go over HTTPS. Use
+  `https://<host>/<group>/<repo>.git` as clone URLs.
 - Both modes at once: set `hostKeys` and `placeholder`. git then uses the URL that you give it, and `glab` uses SSH.
 - With neither `hostKeys` nor `placeholder`, the create fails: "sbx-kit-gitlab needs hostKeys (SSH) or placeholder
   (HTTPS)".

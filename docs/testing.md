@@ -96,7 +96,8 @@ Before the run:
 - The path is `<group>/<repo>`, with exactly one slash. A project in a subgroup does not work.
 - The SSH agent of the sbx instance holds one key, and that key can push to the scratch project (see
   [The SSH agent](../README.md#the-ssh-agent)).
-- The token is in gopass at `sbx/gitlab-token`, or you change the path in `tests/sbxenv-live.yaml`.
+- The token is in gopass at `sbx/gitlab-probe-token`, or you change the path in `tests/sbxenv-live.yaml` and
+  `tests/sbxenv-live-https.yaml`.
 
 ### The four commands
 

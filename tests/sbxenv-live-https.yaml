@@ -1,5 +1,5 @@
 # The sandbox for tests/live.sh --https: tests/sbxenv-https.yaml plus the custom secret of HTTPS mode.
-# Store the token at the gopass path below (sbx/gitlab-token), or change the path. The file never holds a token value.
+# Store the token at the gopass path below (sbx/gitlab-probe-token), or change the path. The file never holds a token value.
 # The token has the scopes api and write_repository, for a scratch project (see the README). No binding of the kit
 # credential: its Bearer header would replace git's Basic login.
 # The postCreate host command sets the custom secret for this sandbox; sbx asks to approve it on each create.
@@ -19,5 +19,5 @@ workspace: ./ws-live
 lifecycle:
   postCreate:
     - name: gitlab secret
-      command: ${{ env.fileDir }}/../host/gitlab-secret gitlab.com sbx-cs-live-gitlab /opt/homebrew/bin/gopass show -o sbx/gitlab-token
+      command: ${{ env.fileDir }}/../host/gitlab-secret gitlab.com sbx-cs-live-gitlab /opt/homebrew/bin/gopass show -o sbx/gitlab-probe-token
       timeout: 1m

@@ -257,6 +257,28 @@ detail in [docs/security.md](docs/security.md).
 - **arm64 only** (Apple silicon). The image build fails on amd64.
 - **Commits are unsigned.**
 
+## Upgrade from 0.1
+
+Version 0.2.0 renamed the env var of the kit credential from `GITLAB_TOKEN` to `SBX_GITLAB_TOKEN`. The VM no longer
+sets `GITLAB_TOKEN`.
+
+Why: sbx sets the env var of a kit credential also when the project file binds no token, with the value
+`proxy-managed`. `glab` reads `GITLAB_TOKEN` before its own config, so in HTTPS mode it sent that word and got 401.
+glab now reads its token from its config only.
+
+An SSH-mode project file needs no change: the `service` arg, the `bindings` entry and the `secrets` entry stay the
+same. A sandbox keeps the kit of its create; a new `sbx env create` takes the new version.
+
+Check your project for anything that reads `GITLAB_TOKEN` in the VM: scripts, helpers, tool configs and notes for the
+agent. No variable in the VM holds the token. A rename to `SBX_GITLAB_TOKEN` works in SSH mode only: in HTTPS mode
+that variable holds `proxy-managed`, which the proxy does not swap.
+
+| Use in the VM | SSH mode | HTTPS mode |
+|---|---|---|
+| `glab` | no change: it reads its config | no change: it reads its config |
+| An API call of your own (`curl`, a script) | no token header, or `$SBX_GITLAB_TOKEN` in any header: the proxy sets `Authorization: Bearer` with the token on each request to the host | the `placeholder` arg in the `PRIVATE-TOKEN` header: the proxy swaps it for the token |
+| A tool config with a token field (for example `_authToken` in `.npmrc` for the GitLab package registry) | `$SBX_GITLAB_TOKEN` or any word: the proxy sets its own `Authorization` header | the `placeholder` arg: the proxy swaps it in the `Authorization` header (not covered by the tests) |
+
 ## More
 
 - [docs/security.md](docs/security.md) - the deny list in depth, the merge lock, the ports.
